@@ -6,6 +6,9 @@ import numpy as np
 from scipy import ndimage
 
 from .evidence import count_mask, rational
+from .lightingplan import (build_lighting_plans, has_patch_table, lighting_table,
+                           measure_pair_arrays, parse_crease, repair_crease_array,
+                           resolve_asset)
 from .model import Box, StudioError, document, inclusive_span, list_value, number, point, whole
 from .pixels import (alpha_overlay, confine, difference_image, merge_rgba, paint_mask,
                      rgb_luma, rgba_linear, safe_percentile, to_perceptual)
@@ -121,7 +124,7 @@ def _multiply_preserving_alpha(image, settings):
     settings = document(settings, "gain settings")
     gains = np.array([number(settings.get(channel), channel+" gain", .125, 8, 1)
                       for channel in ("red", "green", "blue")], dtype=np.float32)
-    stops = number(settings.get("stops"), "exposure stops", -4, 4, 0)
+    stops = number(settings.get("stops"), "exposure stops", -8, 8, 0)
     lift = number(settings.get("lift"), "shadow lift", -.25, .25, 0)
     pixels, alpha = rgba_linear(image)
     output = pixels * gains * (2 ** stops) + lift
@@ -131,30 +134,183 @@ def _multiply_preserving_alpha(image, settings):
 
 
 def exposure_preview(context, raw):
-    image, area, title = _plane(context, raw)
     if not raw.get("asset"):
         raise StudioError("Choose a source image to adjust")
-    corrected, high, low = _multiply_preserving_alpha(image, raw)
+    asset = context.asset(raw.get("asset"))
+    full = context.source(asset)
+    crease = crease_job(context, raw, asset, full)
+    area = Box.parse(raw.get("area"), Box.extent(asset.width, asset.height), name="area")
+    title = asset.name
+    image = full[area.slices]
+    crease_info = None
+    if crease is not None:
+        repaired_full, crease_info = crease
+        corrected = repaired_full[area.slices]
+        high, low = np.zeros(corrected.shape[:2], bool), np.zeros(corrected.shape[:2], bool)
+    else:
+        corrected, high, low = _multiply_preserving_alpha(image, raw)
     before, opacity = rgba_linear(image)
     after, _ = rgba_linear(corrected)
     support = _enough(opacity)
     first = _palette_summary(before, support)
     next_values = _palette_summary(after, support)
     rows = [{"measurement":key, "before":value, "after":next_values[key]} for key, value in first.items()]
-    return {
-        "summary":{"source":title, "area":area.as_dict(), "reliable_pixels":count_mask(support),
-                   "clipped_high":count_mask(high), "clipped_low":count_mask(low)},
+    summary = {"source":title, "area":area.as_dict(), "reliable_pixels":count_mask(support),
+               "clipped_high":count_mask(high), "clipped_low":count_mask(low)}
+    result = {
+        "summary":summary,
         "rows":rows,
         "columns":["measurement", "before", "after"],
         "image":corrected,
     }
+    if crease_info is not None:
+        safe_info = _json_safe_crease(crease_info)
+        summary.update({k: safe_info[k] for k in (
+            "filled_pixels", "gap_pixels", "filled_stations", "reversed_stations",
+            "transparent_stations", "backup_clipped_stations",
+            "missing_evidence_stations", "bright_side", "backup_asset") if k in safe_info})
+        summary["crease"] = safe_info
+        result["crease"] = safe_info
+        result["crease_rows"] = safe_info.get("stations", [])
+    return result
 
 
 def color_copy(context, raw):
     asset = context.asset(raw.get("asset"))
     image = context.source(asset)
+    crease = crease_job(context, raw, asset, image)
+    if crease is not None:
+        result, crease_info = crease
+        corrected, high, low = _multiply_preserving_alpha(image, raw)
+        # Re-run clipping counts on the repaired result for honest reporting.
+        _, alpha = rgba_linear(result)
+        lin_after, _ = rgba_linear(result)
+        high = (lin_after > 1).any(axis=-1) & (alpha >= .82)
+        return asset, result, {"clipped_high": count_mask(high), "clipped_low": count_mask(low),
+                               "crease": _json_safe_crease(crease_info),
+                               **{k: v for k, v in _json_safe_crease(crease_info).items()
+                                  if k in ("filled_pixels", "gap_pixels", "filled_stations",
+                                           "reversed_stations", "transparent_stations",
+                                           "backup_clipped_stations", "missing_evidence_stations",
+                                           "bright_side")}}
     corrected, high, low = _multiply_preserving_alpha(image, raw)
     return asset, corrected, {"clipped_high":count_mask(high), "clipped_low":count_mask(low)}
+
+
+BACKUP_KEYS = ("other_asset", "backup_asset", "backup", "second_asset", "source_asset_b",
+               "backup_source", "source_b", "other_image", "donor", "donor_asset", "fill_source",
+               "other")
+BACKUP_STOPS_KEYS = ("backup_stops", "other_stops", "second_stops", "backup_exposure",
+                     "other_exposure", "backup_ev", "other_ev")
+RELATIVE_STOPS_KEYS = ("relative_stops", "relative_ev", "gain_stops", "other_gain_stops")
+
+
+def _json_safe_crease(info):
+    return {key: value for key, value in info.items() if not key.endswith("mask")}
+
+
+def _lookup_plan_stops(raw, asset_key):
+    table = raw.get("stops_table") or raw.get("tiers") or raw.get("stops_by_asset") \
+        or raw.get("adjustments")
+    if isinstance(table, dict) and asset_key in table:
+        value = table[asset_key]
+        if isinstance(value, dict):
+            return value.get("stops") or value.get("ev")
+        return value
+    plans = raw.get("plans")
+    chosen = raw.get("plan") or raw.get("strategy") or raw.get("selected_plan")
+    if isinstance(plans, list) and plans:
+        for plan in plans:
+            if isinstance(plan, dict) and (plan.get("key") == chosen or plan.get("id") == chosen):
+                stops = plan.get("stops") or {}
+                return stops.get(asset_key)
+        stops = plans[0].get("stops") if isinstance(plans[0], dict) else None
+        if isinstance(stops, dict):
+            return stops.get(asset_key)
+    if isinstance(raw.get("selected_plan"), dict):
+        return raw["selected_plan"].get("stops", {}).get(asset_key)
+    return None
+
+
+def crease_job(context, raw, asset=None, image=None):
+    """Return (repaired_image, info) when a crease line and backup are supplied."""
+    backup_value = next((raw[k] for k in BACKUP_KEYS if raw.get(k) not in (None, "")), None)
+    line_raw = raw.get("crease") if isinstance(raw.get("crease"), dict) else raw
+    has_line = (raw.get("start") is not None and raw.get("end") is not None) or \
+        raw.get("line") is not None or (isinstance(raw.get("crease"), dict)
+                                        and raw["crease"].get("start") is not None)
+    if backup_value is None or not has_line or raw.get("crease_repair") is False:
+        return None
+    if asset is None:
+        asset = context.asset(raw.get("asset"))
+    if image is None:
+        image = context.source(asset)
+    backup_asset = resolve_asset(context, backup_value)
+    backup_image = context.source(backup_asset)
+    line = parse_crease(line_raw if isinstance(line_raw, dict) else raw,
+                        asset.width, asset.height)
+    if line is None:
+        return None
+    current_stops = number(raw.get("stops"), "exposure stops", -8, 8, 0)
+    stops_absent = raw.get("stops") in (None, "")
+    relative = next((raw[k] for k in RELATIVE_STOPS_KEYS if raw.get(k) is not None), None)
+    table_stops = None
+    if relative is None and has_patch_table(raw):
+        try:
+            table_stops = lighting_table(context, raw)["stops"]
+        except StudioError:
+            table_stops = None
+    if stops_absent and isinstance(table_stops, dict) and asset.key in table_stops:
+        current_stops = _safe_float(table_stops[asset.key], 0.0)
+    if relative is not None:
+        backup_stops = _safe_float(relative, 0.0)
+    else:
+        explicit = next((raw[k] for k in BACKUP_STOPS_KEYS if raw.get(k) is not None), None)
+        if explicit is not None:
+            backup_stops = _safe_float(explicit, 0.0)
+        else:
+            backup_stops = _lookup_plan_stops(raw, backup_asset.key)
+            if backup_stops is None and isinstance(table_stops, dict):
+                backup_stops = table_stops.get(backup_asset.key)
+            if backup_stops is None:
+                backup_stops = 0.0
+            backup_stops = _safe_float(backup_stops, 0.0)
+    current_gains = tuple(number(raw.get(ch), ch + " gain", .125, 8, 1)
+                          for ch in ("red", "green", "blue"))
+    backup_gains = current_gains if raw.get("apply_gains_to_backup", True) else (1, 1, 1)
+    if isinstance(raw.get("backup_gains"), (list, tuple)) and len(raw["backup_gains"]) == 3:
+        backup_gains = tuple(_safe_float(v, 1.0) for v in raw["backup_gains"])
+    lift = number(raw.get("lift"), "shadow lift", -.25, .25, 0)
+    clip_level = whole(raw.get("clip_level"), "clip level", 1, 255, 249)
+    alpha_floor = number(raw.get("threshold"), "alpha floor", .03, .999, .9)
+    radius = whole(raw.get("radius"), "side sample radius", 1, 40, 2)
+    offset = raw.get("offset") or raw.get("distance") or raw.get("side_distance")
+    offset = _safe_float(offset, None) if offset is not None else None
+    tube = raw.get("tube_radius") or raw.get("half_width") or raw.get("fill_radius")
+    tube_radius = _safe_float(tube, None) if tube is not None else None
+    if tube_radius is None and raw.get("width") is not None:
+        width_value = _safe_float(raw.get("width"), None)
+        if width_value is not None:
+            tube_radius = max(1.0, width_value / 2.0)
+    contrast = number(raw.get("contrast"), "side contrast", 0, 1, .012)
+    repaired, info = repair_crease_array(
+        image, backup_image, line[0], line[1],
+        current_stops=current_stops, backup_stops=backup_stops,
+        current_gains=current_gains, backup_gains=backup_gains, lift=lift,
+        clip_level=clip_level, alpha_floor=alpha_floor, radius=radius,
+        offset=offset, tube_radius=tube_radius, contrast=contrast)
+    info["backup_asset"] = backup_asset.key
+    info["current_stops"] = current_stops
+    info["backup_stops"] = backup_stops
+    return repaired, info
+
+
+def _safe_float(value, default):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else default
+    except (TypeError, ValueError):
+        return default
 
 
 def exposure_drift(context, raw):
@@ -228,6 +384,8 @@ def saturation_map(context, raw):
 
 
 def light_patch_match(context, raw):
+    if has_patch_table(raw):
+        return lighting_table(context, raw)
     left = context.asset(raw.get("asset"))
     right = context.asset(raw.get("other_asset"))
     a = Box.parse(raw.get("area"), Box.extent(left.width,left.height))
@@ -262,3 +420,14 @@ def choice_display(value):
     if value not in ("difference", "corrected"):
         raise StudioError("Choose difference or corrected")
     return value
+
+
+# Vocabulary aliases for the patch-table and crease-repair workflow.
+pair_lighting_patches = lighting_table
+lighting_patch_table = lighting_table
+patch_plan = lighting_table
+lighting_plan = lighting_table
+crease_repair = repair_crease_array
+repair_crease = repair_crease_array
+measure_lighting_patch = measure_pair_arrays
+fit_lighting_tiers = build_lighting_plans

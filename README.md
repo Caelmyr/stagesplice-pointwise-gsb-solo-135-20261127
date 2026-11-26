@@ -42,6 +42,30 @@ The default outside Docker is the ignored `.local` directory.
 - **Registration** supports a manual pair fit and a bounded single-frame translation search. The border reading distinguishes shared and single-source evidence.
 - **Lighting and focus** use sufficient opacity to read tone, contrast, color, shadow clipping and texture.
   These are support-based comparisons under the same shot setup.
+
+### Pair lighting patches and crease repair
+
+In **Inspect → Lighting → Pair lighting patches**, fill one row per reference paper color seen by two
+originals: the two sources, equal-sized source areas and the allowed brightness error (EV). Transparent
+and clipped-white pixels are excluded from every measurement. Choose one original as the baseline and
+compare the two generated tables:
+
+- **Most reference paper colors** — the closest fit that keeps every usable filled patch inside its error.
+- **Smallest maximum brightening** — the dimmest legal tiers inside the same error bands.
+
+Both report how many references they keep. A source with no chain of used real patches reaching the
+baseline is returned blank (`null`) rather than guessed. **Choose this set** carries each source's tier
+into **Source exposure adjustment**.
+
+There, pick a backup source and draw a line along a clipped-white crease (start/end coordinates also
+work). The unclipped ends establish which crease side is brighter. The middle is copied from the backup
+only at pixels the backup actually captured (opaque and not clipped white) and only when its side
+direction agrees after the selected tier is applied. Reversed direction, transparency or a clipped
+backup leaves the actual gap, and current unclipped paper texture is never overwritten. **Save working
+copy** writes a separate derived source; ordinary pair comparison and single-source adjustments are
+unchanged. The same operations are available through `POST /api/shots/<id>/inspect/light-match` and
+`POST /api/shots/<id>/working-copy/color`.
+
 - **Framing** checks aspect ratios, guides, effective ruler length and visible title-safe areas.
 - **Output proof** compares resampling and backing colors, previews a halftone and exports an actual-size print proof.
 

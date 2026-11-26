@@ -9,7 +9,8 @@ const node = (tag, value="", className="") => {
 };
 const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], frame:null,
   layer:null, asset:null, tab:"stage", tool:"slate-join", imagePreview:null, pointer:null,
-  playing:null, dialogAction:null, notice:null};
+  playing:null, dialogAction:null, notice:null, lightingChoice:null, lastLighting:null,
+  creaseArmed:false, patchRows:null};
 
 function notify(message, error=false) {
   const bar = $("notice");
@@ -429,12 +430,16 @@ function archiveDialog() {
     notify("Shot imported as a new copy.");
   },"Import shot");
 }
-const captions={frame:"Stage frame",other:"Other stage frame",asset:"Source image",other_asset:"Other source",
+const captions={frame:"Stage frame",other:"Other stage frame",asset:"Source image",other_asset:"Other source / backup",
   area:"Witness area",other_area:"Second witness area",take:"Capture slate",first_take:"Reference slate",
   second_take:"Moving slate",a:"Reference original frame",b:"Moving original frame",threshold:"Alpha floor",
   layer:"Layer",other_layer:"Other layer",back:"Back layer",front:"Front layer",pair:"Paired points",
   first_anchor:"First source fractions × 9999",second_anchor:"Second source fractions × 9999",
-  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm"};
+  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm",
+  patches:"Reference patch table (JSON)",baseline:"Baseline original",
+  tolerance:"Allowed brightness error (EV)",minimum:"References to keep",strategy:"Plan / table",
+  clip_level:"Clipped-white level",step:"Tier step (EV, optional)",
+  backup_stops:"Backup tier (EV)",start:"Line start",end:"Line end",radius:"Sample radius"};
 const choicesByTool={
   mode:{ "pair-match":[["shift","Translation"],["rigid","Rigid"],["similarity","Similarity"]],
     "frame-change":[["overlay","Overlay"],["difference","Difference"],["wipe","Wipe"]],
@@ -447,17 +452,21 @@ const choicesByTool={
   evidence:{"slate-witness":[["everything","All captures"],["verified","Only verified captures"]]},
   operation:{choke:[["choke","Choke"],["soften","Soften"]]},
   display:{"light-match":[["difference","Difference"],["corrected","Gain preview"]]},
+  strategy:{"light-match":[["most-references","Most reference paper colors"],["min-brightening","Smallest maximum brightening"]],
+    "lighting-table":[["most-references","Most reference paper colors"],["min-brightening","Smallest maximum brightening"]],
+    "lighting-plan":[["most-references","Most reference paper colors"],["min-brightening","Smallest maximum brightening"]],
+    "patch-table":[["most-references","Most reference paper colors"],["min-brightening","Smallest maximum brightening"]]},
   connectivity:{"alpha-islands":[["4","4 neighbors"],["8","8 neighbors"]]},
 };
 const switchFields=new Set(["include_props","trim","protect_edge","mirror","smooth","landscape"]);
 const coloredFields=new Map([["background","#47a055"],["backing","#f2ebd8"],["dark","#242928"],["light","#ebecdd"],["ink","#34332c"],["paper_tone","#e9dcbb"]]);
 const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end"]);
-const jsonFields=new Set(["spots","pairs","circles"]);
+const jsonFields=new Set(["spots","pairs","circles","patches"]);
 const proofDownloads={"print-layout":"print-proof","slate-gallery":"slate-proof"};
 const titleFor=key=>captions[key]||key.replaceAll("_"," ").replace(/^./, a=>a.toUpperCase());
 function toolByKey(){return state.tools.find(item=>item.key===state.tool);}
 function listOptions(field) {
-  if (field==="asset" || field==="other_asset") return state.assets.map(item=>[item.id,item.name]);
+  if (field==="asset" || field==="other_asset" || field==="baseline") return state.assets.map(item=>[item.id,item.name]);
   if (field==="layer" || field==="other_layer" || field==="front" || field==="back") {
     return state.shot?.scene.layers.map(layer=>[layer.id,layer.name]) || [];
   }
@@ -507,6 +516,168 @@ function renderToolFields(vals={}) {
     const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":"number";
     root.append(inputField(titleFor(field),`tool-${field}`,{type,step:"any",value:value??(coloredFields.get(field)??(["protect_edge","smooth"].includes(field)?true:""))}));
   }
+  enhanceToolForm(vals);
+}
+
+function enhanceToolForm(vals={}) {
+  const tool=toolByKey();
+  if (!tool || !state.shot) return;
+  const svg=$("crease-svg");
+  if (tool.key!=="color-copy" && tool.key!=="crease-repair") svg?.remove();
+  if (tool.key==="light-match") enhancePatchTable(vals);
+  if (tool.key==="color-copy" || tool.key==="crease-repair") enhanceCreaseForm(vals);
+}
+
+function assetName(id) {
+  return state.assets.find(a=>a.id===id)?.name || id || "—";
+}
+
+function enhancePatchTable(vals) {
+  const root=$("tool-fields");
+  const wrap=node("div","","patch-builder");
+  wrap.append(node("p","Fill one row per reference seen by two originals. Transparent or clipped-white pixels are excluded automatically.","panel-note"));
+  const table=node("div","","patch-edit-table");
+  const head=node("div","","patch-row patch-head");
+  ["Reference","First original / x y w h","Second original / x y w h","EV ±",""].forEach(t=>head.append(node("span",t)));
+  table.append(head);
+  const textarea=$("tool-patches");
+  let rows=null;
+  if (textarea?.value) { try { rows=JSON.parse(textarea.value); } catch { rows=null; } }
+  if (!Array.isArray(rows) || !rows.length) {
+    const a=state.assets[0]?.id || "", b=state.assets[1]?.id || a;
+    rows=[{name:"Reference 1",asset:a,area:{x:"",y:"",width:"",height:""},
+      other_asset:b,other_area:{x:"",y:"",width:"",height:""},tolerance:.3}];
+  }
+  state.patchRows=rows;
+  function sync() {
+    state.patchRows=rows;
+    if (textarea) textarea.value=JSON.stringify(rows);
+    render();
+  }
+  function render() {
+    table.querySelectorAll(".patch-row.data").forEach(el=>el.remove());
+    rows.forEach((row,index)=>{
+      const line=node("div","","patch-row data");
+      const name=document.createElement("input");
+      name.value=row.name||""; name.placeholder=`Reference ${index+1}`;
+      name.setAttribute("aria-label",`Patch ${index+1} name`);
+      name.addEventListener("input",()=>{row.name=name.value; if(textarea)textarea.value=JSON.stringify(rows);});
+      line.append(name);
+      line.append(patchSide(row,"asset","area",index,sync));
+      line.append(patchSide(row,"other_asset","other_area",index,sync));
+      const tol=document.createElement("input");
+      tol.type="number"; tol.step=".01"; tol.value=row.tolerance??.3;
+      tol.setAttribute("aria-label",`Patch ${index+1} allowed brightness error in EV`);
+      tol.addEventListener("input",()=>{row.tolerance=Number(tol.value); if(textarea)textarea.value=JSON.stringify(rows);});
+      line.append(tol);
+      const del=button("×",()=>{rows.splice(index,1);sync();},"icon patch-del",`Remove patch ${index+1}`);
+      line.append(del);
+      table.append(line);
+    });
+  }
+  const add=button("＋ Add reference patch",()=>{
+    rows.push({name:`Reference ${rows.length+1}`,asset:state.assets[0]?.id||"",
+      area:{x:0,y:0,width:24,height:24},other_asset:state.assets[1]?.id||"",
+      other_area:{x:0,y:0,width:24,height:24},tolerance:.3});
+    sync();
+  },"quiet");
+  const actions=node("div","","actions patch-actions");
+  actions.append(add);
+  wrap.append(table,actions);
+  if (textarea) {
+    textarea.closest("label")?.after(wrap);
+    textarea.rows=3;
+  } else root.append(wrap);
+  render();
+  if (!$("tool-baseline")?.value && state.assets[0]) {
+    const base=$("tool-baseline");
+    if (base) base.value=state.assets[0].id;
+  }
+}
+
+function patchSide(row, assetKey, areaKey, index, changed) {
+  const box=node("div","","patch-side");
+  const sel=document.createElement("select");
+  sel.setAttribute("aria-label",`Patch ${index+1} ${assetKey==="asset"?"first":"second"} original`);
+  sel.append(option("","Choose image",!row[assetKey]));
+  state.assets.forEach(a=>sel.append(option(a.id,a.name,row[assetKey]===a.id)));
+  sel.value=row[assetKey]||"";
+  sel.addEventListener("change",()=>{row[assetKey]=sel.value;changed();});
+  box.append(sel);
+  const coords=node("div","","patch-coords");
+  const area=row[areaKey]||{x:"",y:"",width:"",height:""};
+  [["x","X"],["y","Y"],["width","W"],["height","H"]].forEach(([key,label])=>{
+    const inp=document.createElement("input");
+    inp.type="number"; inp.placeholder=label; inp.value=area[key]??"";
+    inp.setAttribute("aria-label",`Patch ${index+1} ${areaKey} ${label}`);
+    inp.addEventListener("input",()=>{
+      row[areaKey]=row[areaKey]||{};
+      row[areaKey][key]=inp.value===""?"":Number(inp.value);
+      const ta=$("tool-patches"); if (ta) ta.value=JSON.stringify(state.patchRows);
+    });
+    coords.append(inp);
+  });
+  box.append(coords);
+  return box;
+}
+
+function enhanceCreaseForm(vals) {
+  const root=$("tool-fields");
+  const banner=node("div","","crease-helper");
+  if (state.lightingChoice) {
+    const stops=state.lightingChoice.stops[state.asset];
+    banner.append(simple("panel-note",
+      `Chosen table: ${state.lightingChoice.planTitle}. Current source tier: ${stops??"blank (no chain to baseline)"} EV.`));
+    const apply=button("Apply chosen tiers",()=>{
+      const s=$("tool-stops"); if (s && stops!=null) s.value=stops;
+      syncBackupTier();
+      notify("Chosen tier applied to Source exposure adjustment.");
+    },"quiet");
+    banner.append(apply);
+  }
+  const draw=button(state.creaseArmed?"Drawing… drag along the crease":"Draw crease line on preview",
+    ()=>{
+      state.creaseArmed=!state.creaseArmed;
+      const assetSelect=$("tool-asset");
+      if (assetSelect?.value) state.asset=assetSelect.value;
+      $("viewport-mode").value="source";
+      clearPreview(); refreshImage();
+      draw.textContent=state.creaseArmed?"Drawing… drag along the crease":"Draw crease line on preview";
+      notify(state.creaseArmed?"Drag a line along the clipped-white crease.":"Crease drawing cancelled.");
+    },"quiet");
+  draw.id="crease-arm";
+  banner.append(draw);
+  const hint=simple("panel-note","The two unclipped ends establish the brighter side. The middle is filled from the backup only where the same side stays brighter and the backup is opaque and unclipped.");
+  banner.append(hint);
+  root.prepend(banner);
+  $("tool-other_asset")?.addEventListener("change",syncBackupTier);
+}
+
+function syncBackupTier() {
+  if (!state.lightingChoice) return;
+  const backupId=$("tool-other_asset")?.value;
+  const input=$("tool-backup_stops");
+  if (backupId && input && state.lightingChoice.stops[backupId]!=null) {
+    input.value=state.lightingChoice.stops[backupId];
+  }
+}
+
+function showCreaseLine(first,last) {
+  const plane=$("image-plane");
+  let svg=$("crease-svg");
+  const source=state.assets.find(a=>a.id===state.asset) || state.shot.scene;
+  if (!svg) {
+    svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.id="crease-svg"; svg.setAttribute("fill","none");
+    const line=document.createElementNS("http://www.w3.org/2000/svg","line");
+    line.setAttribute("stroke","#7fe0b0"); line.setAttribute("stroke-width","2");
+    line.setAttribute("stroke-dasharray","6 4"); line.setAttribute("vector-effect","non-scaling-stroke");
+    svg.append(line); plane.append(svg);
+  }
+  svg.setAttribute("viewBox",`0 0 ${source.width} ${source.height}`);
+  const line=svg.querySelector("line");
+  line.setAttribute("x1",first.x); line.setAttribute("y1",first.y);
+  line.setAttribute("x2",last.x); line.setAttribute("y2",last.y);
 }
 function collectTool() {
   const tool=toolByKey();const values={};
@@ -538,7 +709,7 @@ function chooseTool(key, values=null) {
 function installTools() {
   const select=$("tool");select.replaceChildren();
   const groups=new Map();
-  for(const tool of state.tools) {
+  for(const tool of state.tools.filter(item=>!item.hidden)) {
     if (!groups.has(tool.group)) {const group=node("optgroup");group.label=tool.group;select.append(group);groups.set(tool.group,group);}
     groups.get(tool.group).append(option(tool.key,tool.title,state.tool===tool.key));
   }
@@ -552,12 +723,20 @@ function formatValue(raw) {
 }
 function showResult(result, title) {
   const root=$("tool-results");root.replaceChildren();
+  if (state.tool==="light-match" && result.plans) {
+    state.lastLighting=result;
+    renderLightingPlans(root,result);
+  }
+  if ((state.tool==="color-copy"||state.tool==="crease-repair") && result.crease) {
+    renderCreaseReport(root,result.crease);
+  }
   const metrics=node("div","","result-summary");
   for (const [name,value] of Object.entries(result.summary)) {
+    if (value && typeof value==="object" && !Array.isArray(value)) continue;
     const metric=node("div","","metric");metric.append(node("span",titleFor(name)),node("strong",formatValue(value)));
     metrics.append(metric);
   }
-  root.append(metrics); 
+  root.append(metrics);
   if (result.rows.length) {
     const wrap=node("div","","inspector-table"), table=node("table"), tr=node("tr");
     const header=node("thead"), body=node("tbody");
@@ -572,6 +751,60 @@ function showResult(result, title) {
     state.imagePreview={data:result.preview,title,width:result.original_dimensions[0],height:result.original_dimensions[1]};
     refreshImage();
   }
+}
+
+function renderLightingPlans(root,result) {
+  const wrap=node("div","","lighting-plans");
+  const intro=node("p","","panel-note");
+  intro.textContent=`Baseline ${assetName(result.summary.baseline)} · ${result.summary.patch_count} filled reference(s) · require at least ${result.summary.required_references}. Sources without a reference chain to the baseline stay blank.`;
+  wrap.append(intro);
+  const cards=node("div","","plan-cards");
+  result.plans.forEach(plan=>{
+    const card=node("fieldset","","plan-card"+(plan.selected?" selected":""));
+    card.append(node("legend",plan.title));
+    const dl=node("div","","plan-metrics");
+    [["References kept",plan.kept_patches],["Max brightening (EV)",plan.max_brightening],
+     ["Meets filled count",plan.meets_minimum?"yes":"no"]].forEach(([k,v])=>{
+      const m=node("div","","metric");m.append(node("span",k),node("strong",formatValue(v)));dl.append(m);
+    });
+    card.append(dl);
+    const list=node("div","","plan-stops");
+    (result.rows||[]).forEach(row=>{
+      const line=node("div","","plan-stop-row"+(plan.stops[row.asset]==null?" blank":""));
+      line.append(node("span",row.name),node("strong",plan.stops[row.asset]==null?"blank":`${plan.stops[row.asset]} EV`));
+      list.append(line);
+    });
+    card.append(list);
+    const choose=button(plan.selected?"Selected":"Choose this set",()=>chooseLightingPlan(result,plan),
+      plan.selected?"primary":"quiet",`Choose ${plan.title}`);
+    choose.disabled=plan.selected;
+    card.append(choose);
+    cards.append(card);
+  });
+  wrap.append(cards);
+  root.append(wrap);
+}
+
+function chooseLightingPlan(result,plan) {
+  state.lightingChoice={strategy:plan.key,planTitle:plan.title,stops:plan.stops,
+    baseline:result.summary.baseline};
+  notify(`Chosen “${plan.title}”. Open Source exposure adjustment to apply its tier and repair the crease.`);
+  chooseTool("color-copy",{asset:state.asset||result.summary.baseline,
+    stops:plan.stops[state.asset]??undefined});
+}
+
+function renderCreaseReport(root,crease) {
+  const box=node("div","","crease-report");
+  box.append(node("h3","Crease backup evidence"));
+  const grid=node("div","","result-summary");
+  const items=[["Filled stations",crease.filled_stations],["Reversed (left as gap)",crease.reversed_stations],
+    ["Transparent",crease.transparent_stations],["Backup clipped",crease.backup_clipped_stations],
+    ["Filled pixels",crease.filled_pixels],["Gap pixels left as evidence",crease.gap_pixels],
+    ["Brighter side sign",crease.bright_side]];
+  items.forEach(([k,v])=>{const m=node("div","","metric");m.append(node("span",k),node("strong",formatValue(v)));grid.append(m);});
+  box.append(grid);
+  box.append(node("p","Reversed, transparent or backup-clipped sites keep the actual gap; current unclipped paper texture is never overwritten.","panel-note"));
+  root.append(box);
 }
 function cropPoint(event) {
   if (state.imagePreview || !state.shot) return null;
@@ -647,7 +880,12 @@ $("tool-form").addEventListener("submit",run(async event=>{
 $("derive").addEventListener("click",run(async ()=>{
   const tool=toolByKey();
   const result=await json(endpoint(`/working-copy/${tool.derived}`),{method:"POST",data:collectTool()});
-  state.assets.push(result.asset);renderAssets();renderPlacement();notify("Working copy saved as a separate source.");
+  state.assets.push(result.asset);renderAssets();renderPlacement();
+  const s=result.summary||{};
+  const detail=s.filled_pixels!=null
+    ? ` Crease: ${s.filled_pixels} px filled, ${s.gap_pixels??s.missing_pixels??0} px left as evidence.`
+    : "";
+  notify(`Working copy saved as a separate source.${detail}`);
 }));
 $("tool-download").addEventListener("click",run(async ()=>{
   const file=proofDownloads[state.tool];
@@ -688,6 +926,14 @@ $("image-plane").addEventListener("pointerup",event=>{
   const first=state.pointer;state.pointer=null;if(!first)return;
   const last=cropPoint(event);if(!last)return;
   const tool=toolByKey();
+  if(state.creaseArmed && (tool?.key==="color-copy"||tool?.key==="crease-repair")) {
+    putSelection("start",[first.x,first.y]);
+    putSelection("end",[last.x,last.y]);
+    state.creaseArmed=false;
+    const arm=$("crease-arm"); if(arm) arm.textContent="Draw crease line on preview";
+    showCreaseLine(first,last);
+    return;
+  }
   if(tool?.fields.includes("area") && (Math.abs(last.x-first.x)>3 || Math.abs(last.y-first.y)>3)) {
     putSelection("area",[Math.min(first.x,last.x),Math.min(first.y,last.y),Math.abs(first.x-last.x)+1,Math.abs(first.y-last.y)+1]);
     showDrag(first,last);return;

@@ -17,14 +17,16 @@ class Entry:
     details: str
     crop_basis: str = "stage"
     derived: str | None = None
+    hidden: bool = False
 
     def display(self):
         return dict(key=self.key,group=self.group,title=self.title,fields=list(self.fields),
-                    details=self.details,crop_basis=self.crop_basis,derived=self.derived)
+                    details=self.details,crop_basis=self.crop_basis,derived=self.derived,
+                    hidden=self.hidden)
 
 
-def declare(key, group, title, action, fields, details, crop="stage", derived=None):
-    return Entry(key,group,title,action,tuple(fields.split()),details,crop,derived)
+def declare(key, group, title, action, fields, details, crop="stage", derived=None, hidden=False):
+    return Entry(key,group,title,action,tuple(fields.split()),details,crop,derived,hidden)
 
 
 CATALOG = [
@@ -113,13 +115,15 @@ CATALOG = [
     declare("neutral","Lighting","Neutral reference spots",color.neutral_readings,
             "asset frame area spots radius tolerance","Measure the supported neutral tone and suggested channel gains.","optional_asset"),
     declare("color-copy","Lighting","Source exposure adjustment",color.exposure_preview,
-            "asset area red green blue stops lift","Preview linear color gains and clipping.","asset","color"),
+            "asset area red green blue stops lift other_asset start end backup_stops clip_level threshold radius",
+            "Preview linear color gains and clipping, or repair a clipped crease from a backup.","asset","color"),
     declare("drift","Lighting","Exposure drift through frames",color.exposure_drift,
             "span reference area threshold","Compare the light level on common support to a reference stage frame."),
     declare("saturation","Lighting","Color saturation map",color.saturation_map,
             "asset frame area high low","Locate very saturated pixels on photographed support.","optional_asset"),
     declare("light-match","Lighting","Pair lighting patches",color.light_patch_match,
-            "asset other_asset area other_area display","Read RGB exposure ratios between two equally sized patches.","asset"),
+            "asset other_asset area other_area display patches baseline tolerance minimum strategy clip_level step",
+            "Read RGB exposure ratios between two equally sized patches, or fit one tier per original across a patch table.","asset"),
     declare("ruler","Framing","Physical ruler",framing.ruler_check,
             "frame area start end measure_start measure_end millimeters threshold",
             "Compare the measured length and the portions with actual stage evidence."),
@@ -170,6 +174,37 @@ CATALOG = [
             "asset frame area ink paper_tone contrast pitch angle","See positive and negative tone coverage on paper.","optional_asset"),
     declare("print-tones","Output proof","Tone strip evidence",printproof.strip_tones,
             "asset frame area bins threshold","Read the supported tones and their adjacent steps.","optional_asset"),
+    # Hidden endpoint aliases for the patch-table and crease-repair vocabulary.
+    declare("lighting-table","Lighting","Pair lighting patch table",color.lighting_table,
+            "asset other_asset patches baseline tolerance minimum strategy clip_level step",
+            "Fit one exposure tier per original from a table of corresponding patches.","asset",hidden=True),
+    declare("lighting-plan","Lighting","Pair lighting plan",color.lighting_table,
+            "asset other_asset patches baseline tolerance minimum strategy clip_level step",
+            "Compare maximum-reference and minimum-brightening exposure tiers.","asset",hidden=True),
+    declare("patch-table","Lighting","Lighting patch table",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Pair reference patches with an allowed brightness error.","asset",hidden=True),
+    declare("pair-lighting","Lighting","Pair lighting patches table",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Fit one exposure tier per original from paired reference patches.","asset",hidden=True),
+    declare("pair-lighting-patches","Lighting","Pair lighting patch table",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Fit one exposure tier per original from paired reference patches.","asset",hidden=True),
+    declare("lighting-patches","Lighting","Lighting patches",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Fit one exposure tier per original from paired reference patches.","asset",hidden=True),
+    declare("light-patches","Lighting","Lighting patches",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Fit one exposure tier per original from paired reference patches.","asset",hidden=True),
+    declare("patch-match","Lighting","Patch lighting match",color.lighting_table,
+            "patches baseline tolerance minimum strategy",
+            "Fit one exposure tier per original from paired reference patches.","asset",hidden=True),
+    declare("crease-repair","Lighting","Clipped crease backup repair",color.exposure_preview,
+            "asset area red green blue stops lift other_asset start end backup_stops clip_level threshold radius",
+            "Fill a clipped-white crease from a backup only with matching lighting direction.","asset","color",True),
+    declare("crease-fill","Lighting","Crease backup fill",color.exposure_preview,
+            "asset stops other_asset start end backup_stops clip_level threshold radius",
+            "Fill a clipped-white crease from a aligned backup.","asset","color",True),
 ]
 
 
@@ -200,7 +235,7 @@ def asset_transform(context, key, raw):
         return matte.key_preview(context,raw,export=True)
     if key == "specks":
         return matte.remove_specks(context,raw,export=True)
-    if key == "color":
+    if key in ("color", "crease", "exposure", "lighting"):
         return color.color_copy(context,raw)
     if key == "reshape":
         return cropwork.reshape_cutout(context,raw,export=True)

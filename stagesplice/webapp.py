@@ -9,7 +9,7 @@ import os
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from . import archive, demo, takes
+from . import archive, color, demo, takes
 from .composite import RenderContext, TileCache
 from .exports import DOWNLOADS, usable_name
 from .model import Box, Conflict, Missing, StudioError, choice, document, label, whole
@@ -214,6 +214,18 @@ def create_app(directory=None):
     def inspect(shot_id,key):
         state=context(shot_id)
         return jsonify(_rounded(run_tool(state,key,_input())))
+
+    @app.post("/api/shots/<shot_id>/lighting-plan")
+    def lighting_plan_alias(shot_id):
+        from .lightingplan import lighting_table
+        state=context(shot_id)
+        return jsonify(lighting_table(state,_input()))
+
+    @app.post("/api/shots/<shot_id>/crease-repair")
+    def crease_repair_alias(shot_id):
+        state=context(shot_id)
+        result=color.exposure_preview(state,_input())
+        return jsonify(_rounded(result))
 
     @app.post("/api/shots/<shot_id>/working-copy/<key>")
     def work_copy(shot_id,key):

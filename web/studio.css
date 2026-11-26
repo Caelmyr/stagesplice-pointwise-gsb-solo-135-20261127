@@ -128,3 +128,34 @@ dialog::backdrop{background:#0e1918b8}
 @media(max-width:1230px){.workspace{grid-template-columns:178px minmax(340px,1fr) 276px}.center{padding:20px 14px}.brand{min-width:146px}.appbar{gap:12px;padding:0 14px}.tabs button{padding:0 11px}}
 @media(max-width:930px){.workspace{grid-template-columns:152px minmax(0,1fr)}.workpanel{grid-column:1/-1;border-top:1px solid var(--line);max-height:none}.appbar{height:auto;min-height:62px;flex-wrap:wrap;padding:8px 12px}.tabs{order:3;flex:1 0 90%;height:43px}.tabs button{height:100%}.side-scroll{max-height:695px}.panel>form{max-width:560px}.panel select{max-width:560px}.viewport{min-height:280px}}
 @media(max-width:560px){.workspace{display:block}.side-scroll{display:grid;grid-template-columns:1fr 1fr;max-height:195px}.side-scroll section{padding:8px}.side-scroll #source-section{display:none}.connection{display:none}.header-controls button{padding:6px;font-size:11px}.brand{min-width:100px}.center{padding:12px;gap:10px}.stage-toolbar{align-items:start}.scene-title h1{font-size:27px}.stage-switch{display:block}.stage-switch select{min-width:auto}.viewport{min-height:230px}.timeline-toolbar #show-keynotes{font-size:11px;padding:4px}}
+
+/* Pair lighting patch table + plans + crease repair */
+.patch-builder{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.patch-edit-table{display:flex;flex-direction:column;gap:8px}
+.patch-head{display:none}
+.patch-row.data{display:grid;grid-template-columns:1fr 46px 34px;gap:6px;align-items:center;
+  border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--well)}
+.patch-row.data>input:first-child{grid-column:1/-1}
+.patch-side{grid-column:1/-1;display:grid;gap:5px;border-left:2px solid var(--line);padding-left:7px}
+.patch-coords{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.patch-coords input{padding:5px 4px;min-height:30px;font-size:12px}
+.patch-row.data>input[type=number]{grid-column:1/3;min-height:32px}
+.patch-del{height:32px;padding:0}
+.patch-actions{margin:2px 0}
+.lighting-plans{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.plan-cards{display:grid;gap:10px}
+.plan-card{border:1px solid var(--line);border-radius:10px;padding:9px 10px;margin:0;background:var(--panel)}
+.plan-card.selected{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.plan-card legend{padding:0 6px;color:var(--gold);font-weight:700;font-size:13px}
+.plan-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0}
+.plan-metrics .metric span{font-size:10px}
+.plan-stops{display:flex;flex-direction:column;margin:6px 0 9px;max-height:170px;overflow:auto}
+.plan-stop-row{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;border-bottom:1px dashed #35484177}
+.plan-stop-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plan-stop-row.blank strong{color:var(--soft);font-weight:500}
+.plan-card .actions, .plan-card>button{width:100%}
+.crease-helper{display:flex;flex-direction:column;gap:7px;padding:8px;border:1px solid var(--line);
+  border-radius:8px;background:var(--well);margin-bottom:10px}
+.crease-report{border:1px solid var(--green);border-radius:10px;padding:9px 10px;margin:8px 0}
+.crease-report h3{font-size:13px;margin:0 0 7px;color:var(--green)}
+#crease-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6}
