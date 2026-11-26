@@ -10,6 +10,13 @@ from scipy import ndimage
 from .evidence import count_mask, rational
 from .model import Box, StudioError, choice, inclusive_span, list_value, number, point, whole
 from .pixels import alpha_overlay, paint_mask, rgb_luma, rgba_linear, support_bounds
+from .rodcheck import (ellipse_contains, evaluate_holes, parse_holes, parse_rod,
+                       rod_check)
+
+# Descriptive aliases for callers and tests.
+rod_geometry = parse_rod
+evaluate_rod_holes = evaluate_holes
+rod_section_contains = ellipse_contains
 
 
 @dataclass(frozen=True)
@@ -78,7 +85,17 @@ def _line_support(alpha, area, start, end, threshold):
     return seen,xy
 
 
-def ruler_check(context, raw):
+def ruler_check(context, raw=None):
+    if raw is None:
+        raw = context
+        context = None
+    if any(raw.get(key) is not None for key in
+           ("handle", "handle_projection", "handle_point", "projection")) and any(
+               raw.get(key) is not None for key in
+               ("target", "target_point", "back_point", "reach_point")):
+        return rod_check(context, raw)
+    if context is None:
+        raise StudioError("Same-layer ruler rendering needs a render context; use parse_rod for geometry")
     frame,area,rendering=_canvas(context,raw)
     scale=PhysicalScale.parse(context,raw)
     minimum=number(raw.get("threshold"),"evidence alpha floor",.01,.99,.5)
@@ -304,3 +321,11 @@ def hold_centering(context, raw):
         "columns":["frame","pixels","center","drift_from_start"],
         "image":_guide_image(context.render(start,area).image,area,drawing),
     }
+
+
+physical_rod_check = rod_check
+rod_geometry_check = rod_check
+measure_physical_rod = parse_rod
+physical_rod_length = parse_rod
+check_rod_path = rod_check
+rod_path_check = rod_check

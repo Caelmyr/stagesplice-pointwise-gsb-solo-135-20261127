@@ -10,6 +10,12 @@ from .evidence import count_mask, rational
 from .model import Box, StudioError, choice, list_value, number, point, whole
 from .pixels import (alpha_overlay, encoded_luma, paint_mask, safe_percentile,
                      shift_and_copy, solid_mask)
+from .railfit import has_photo_data, plan_rail_fit
+
+# Semantic aliases used by callers describing the same planner.
+plan_camera_rail = plan_rail_fit
+plan_manual_camera_fit = plan_rail_fit
+multi_pair_registration = plan_rail_fit
 
 
 def _sample(context, raw):
@@ -118,7 +124,15 @@ def _is_supported(rendered, x, y, floor):
     return rendered.final_alpha[row,col] >= floor
 
 
-def pair_registration(context, raw):
+def pair_registration(context, raw=None):
+    if raw is None:
+        raw = context
+        context = None
+    if has_photo_data(raw):
+        aspect = getattr(getattr(context, "scene", None), "pixel_aspect", 1.0)
+        return plan_rail_fit(raw, aspect=aspect)
+    if context is None:
+        raise StudioError("Ordinary pair fitting needs a render context; use plan_rail_fit for ledger data")
     left, right, a, b = _sample(context, raw)
     reference, moving = _pairs(raw, left.area, right.area)
     floor = number(raw.get("threshold"), "minimum anchor alpha", .05, 1, .6)
@@ -246,3 +260,12 @@ def border_witness(context, raw):
         "columns":["support","pixels","ratio"],
         "image":out,
     }
+
+
+# Additional descriptive entry-point names.
+rail_registration = plan_rail_fit
+camera_rail_fit = plan_rail_fit
+two_layer_marker_plan = plan_rail_fit
+compare_marker_strategies = plan_rail_fit
+manual_camera_fit = plan_rail_fit
+compare_rail_plans = plan_rail_fit

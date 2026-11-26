@@ -128,3 +128,15 @@ dialog::backdrop{background:#0e1918b8}
 @media(max-width:1230px){.workspace{grid-template-columns:178px minmax(340px,1fr) 276px}.center{padding:20px 14px}.brand{min-width:146px}.appbar{gap:12px;padding:0 14px}.tabs button{padding:0 11px}}
 @media(max-width:930px){.workspace{grid-template-columns:152px minmax(0,1fr)}.workpanel{grid-column:1/-1;border-top:1px solid var(--line);max-height:none}.appbar{height:auto;min-height:62px;flex-wrap:wrap;padding:8px 12px}.tabs{order:3;flex:1 0 90%;height:43px}.tabs button{height:100%}.side-scroll{max-height:695px}.panel>form{max-width:560px}.panel select{max-width:560px}.viewport{min-height:280px}}
 @media(max-width:560px){.workspace{display:block}.side-scroll{display:grid;grid-template-columns:1fr 1fr;max-height:195px}.side-scroll section{padding:8px}.side-scroll #source-section{display:none}.connection{display:none}.header-controls button{padding:6px;font-size:11px}.brand{min-width:100px}.center{padding:12px;gap:10px}.stage-toolbar{align-items:start}.scene-title h1{font-size:27px}.stage-switch{display:block}.stage-switch select{min-width:auto}.viewport{min-height:230px}.timeline-toolbar #show-keynotes{font-size:11px;padding:4px}}
+.pick-button{margin-left:6px;padding:2px 6px;font-size:10px}
+.plan-grid{display:grid;grid-template-columns:1fr;gap:8px}
+.plan-card,.rod-card{border:1px solid #485f51;border-radius:7px;background:#1d2d27;padding:9px;display:grid;gap:8px}
+.plan-card.adopted{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+.plan-card h3,.rod-card h3{font-size:13px;color:var(--white);margin:0}
+.plan-stats{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.flag-row{display:flex;flex-wrap:wrap;gap:5px}
+.flag{border-radius:999px;padding:3px 8px;font-size:11px;border:1px solid currentColor}
+.flag.good{color:#8fe0b4}.flag.bad{color:#f0a08e}.flag.warn{color:#f2cf9a}
+.rod-card.status-paper_contact{border-color:#a96d5e}
+.rod-card.status-clear_in_evidenced_hole{border-color:#67d8ab}
+.rail-ledger{display:grid;gap:8px;margin-top:4px}.ledger-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.rail-photo{display:grid;gap:7px}.rail-photo textarea{min-height:58px;font-family:ui-monospace,Menlo,monospace;font-size:11px}

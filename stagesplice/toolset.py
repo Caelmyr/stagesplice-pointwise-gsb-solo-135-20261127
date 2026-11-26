@@ -79,7 +79,12 @@ CATALOG = [
     declare("anchors","Motion","Two puppet anchors",motion.paired_anchors,"span frame area layer first_anchor second_anchor",
             "Follow the separation and direction of two solid source locations."),
     declare("pair-match","Registration","Manual camera fit",registration.pair_registration,
-            "frame other area layer pairs mode threshold tolerance trim","Fit camera shift, rigid or scaled alignment to paired marks."),
+            "frame other area layer pairs mode threshold tolerance trim "
+            "front_ruler_start front_ruler_end front_ruler_millimeters "
+            "back_ruler_start back_ruler_end back_ruler_millimeters "
+            "minimum_photos minimum_points_per_layer speed_limit max_step_mm "
+            "rail_tolerance point_tolerance rail_direction strategy fps photo_fits",
+            "Fit a normal two-image pair, or plan ambiguous unique two-layer rail marks across photos."),
     declare("camera-nudge","Registration","Texture camera match",registration.camera_nudge,
             "frame other area layer max_x max_y minimum_common threshold",
             "Rank aligned crops using normalized correlation on shared photographed pixels."),
@@ -121,8 +126,9 @@ CATALOG = [
     declare("light-match","Lighting","Pair lighting patches",color.light_patch_match,
             "asset other_asset area other_area display","Read RGB exposure ratios between two equally sized patches.","asset"),
     declare("ruler","Framing","Physical ruler",framing.ruler_check,
-            "frame area start end measure_start measure_end millimeters threshold",
-            "Compare the measured length and the portions with actual stage evidence."),
+            "frame area start end measure_start measure_end millimeters threshold handle target "
+            "handle_height layer_distance diameter holes front",
+            "Same-layer ruler evidence, plus oblique rod length/full-section hole clearance; use the front ruler for start/end/mm when framing a rod."),
     declare("aspect","Framing","Aspect-ratio witnesses",framing.aspect_witness,
             "frame area aspect threshold","Show what evidence survives three crops at the same output aspect."),
     declare("horizon","Framing","Guide and horizon trace",framing.horizon_sample,
@@ -177,12 +183,27 @@ INDEX = {row.key:row for row in CATALOG}
 if len(INDEX) != len(CATALOG):
     raise RuntimeError("Tool keys must be unique")
 
+# Compatibility keys for callers that name the batch/rod variants directly;
+# the user-facing workflow remains inside Manual camera fit and Physical ruler.
+ALIASES = {
+    "rail-fit": "pair-match",
+    "railfit": "pair-match",
+    "camera-rail": "pair-match",
+    "multi-camera-fit": "pair-match",
+    "ambiguous-marker-fit": "pair-match",
+    "rod-check": "ruler",
+    "physical-rod": "ruler",
+    "rod-length": "ruler",
+    "hole-check": "ruler",
+}
+
 
 def descriptors():
     return [row.display() for row in CATALOG]
 
 
 def run_tool(context, key, raw):
+    key = ALIASES.get(key, key)
     spec = INDEX.get(key)
     if spec is None:
         raise StudioError("That workbench tool is unavailable")

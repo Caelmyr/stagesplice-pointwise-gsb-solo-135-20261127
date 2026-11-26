@@ -434,7 +434,17 @@ const captions={frame:"Stage frame",other:"Other stage frame",asset:"Source imag
   second_take:"Moving slate",a:"Reference original frame",b:"Moving original frame",threshold:"Alpha floor",
   layer:"Layer",other_layer:"Other layer",back:"Back layer",front:"Front layer",pair:"Paired points",
   first_anchor:"First source fractions × 9999",second_anchor:"Second source fractions × 9999",
-  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm"};
+  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm",
+  photo_fits:"Two-layer photo ledger JSON",front_ruler:"Front ruler JSON",back_ruler:"Back ruler JSON",
+  front_ruler_start:"Front ruler start",front_ruler_end:"Front ruler end",front_ruler_millimeters:"Front ruler length (mm)",
+  back_ruler_start:"Back ruler start",back_ruler_end:"Back ruler end",back_ruler_millimeters:"Back ruler length (mm)",
+  minimum_photos:"Minimum matchable photos",minimum_points_per_layer:"Minimum points per layer",
+  speed_limit:"Movement speed (mm/s; or mm per adjacent fit without times)",max_step_mm:"Hard adjacent move (mm)",
+  rail_tolerance:"Rail agreement tolerance (mm)",point_tolerance:"Point fit tolerance (px)",
+  rail_direction:"Rail direction",strategy:"Adopt strategy",fps:"Frame rate for frame-order times",
+  handle:"Handle projection on front paper",target:"Back target point",
+  handle_height:"Handle height in front (mm)",layer_distance:"Front-to-back distance (mm)",
+  diameter:"Rod diameter (mm)",holes:"Certified cut-hole frames JSON"};
 const choicesByTool={
   mode:{ "pair-match":[["shift","Translation"],["rigid","Rigid"],["similarity","Similarity"]],
     "frame-change":[["overlay","Overlay"],["difference","Difference"],["wipe","Wipe"]],
@@ -448,14 +458,64 @@ const choicesByTool={
   operation:{choke:[["choke","Choke"],["soften","Soften"]]},
   display:{"light-match":[["difference","Difference"],["corrected","Gain preview"]]},
   connectivity:{"alpha-islands":[["4","4 neighbors"],["8","8 neighbors"]]},
+  rail_direction:{"pair-match":[["x","Horizontal rail (X)"],["y","Vertical rail (Y)"]]},
+  strategy:{"pair-match":[["","Compare both plans"],["max_points","Adopt maximum marks"],["min_offset","Adopt smallest offset"]]},
 };
 const switchFields=new Set(["include_props","trim","protect_edge","mirror","smooth","landscape"]);
 const coloredFields=new Map([["background","#47a055"],["backing","#f2ebd8"],["dark","#242928"],["light","#ebecdd"],["ink","#34332c"],["paper_tone","#e9dcbb"]]);
-const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end"]);
-const jsonFields=new Set(["spots","pairs","circles"]);
+const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end","handle","target","handle_projection","target_point","front_ruler_start","front_ruler_end","back_ruler_start","back_ruler_end"]);
+const jsonFields=new Set(["spots","pairs","circles","photo_fits","front_ruler","back_ruler","rulers","holes"]);
 const proofDownloads={"print-layout":"print-proof","slate-gallery":"slate-proof"};
 const titleFor=key=>captions[key]||key.replaceAll("_"," ").replace(/^./, a=>a.toUpperCase());
 function toolByKey(){return state.tools.find(item=>item.key===state.tool);}
+function renderPlanChoices(result,root) {
+  const wrap=node("div","","plan-grid");
+  for (const key of ["max_points","min_offset"]) {
+    const plan=result.plans[key];
+    if (!plan) continue;
+    const card=node("article","","plan-card"+(result.adopted?.key===key?" adopted":""));
+    card.append(node("h3",plan.label));
+    const stats=node("div","","plan-stats");
+    const entries=[
+      ["Matchable photos",`${plan.matched_photos}/${result.summary.photo_count}`],
+      ["Real points kept",String(plan.total_points)],
+      ["Maximum offset",plan.maximum_offset_mm==null?"—":`${plan.maximum_offset_mm} mm`],
+      ["Max rail shift",plan.maximum_rail_shift_mm==null?"—":`${plan.maximum_rail_shift_mm} mm`],
+    ];
+    for (const [name,value] of entries) {
+      const metric=node("div","","metric");metric.append(node("span",name),node("strong",value));stats.append(metric);
+    }
+    card.append(stats);
+    if (!plan.feasible) card.append(node("p",plan.reason || "This plan cannot meet the minimum photo count.","panel-note"));
+    const actions=node("div","","actions");
+    const adopt=button(result.adopted?.key===key?"Adopted ✓":"Adopt this result",()=>{
+      const select=$("tool-strategy");
+      if (select) select.value=key;
+      $("tool-form").requestSubmit();
+    },plan.feasible?"primary":"quiet");
+    adopt.disabled=!plan.feasible;
+    actions.append(adopt);card.append(actions);wrap.append(card);
+  }
+  root.append(wrap);
+}
+function renderRodStatus(result,root) {
+  const s=result.summary;
+  const card=node("article","","rod-card status-"+s.status);
+  card.append(node("h3","Check: "+s.status.replaceAll("_"," ")));
+  card.append(node("p",s.message,"panel-note"));
+  const flags=node("div","","flag-row");
+  const items=[
+    ["Full section in certified hole",s.fits_evidenced_hole,s.fits_evidenced_hole===false],
+    ["Paper contact",s.paper_contact,!!s.paper_contact],
+    ["Original missed pixels",s.unphotographed_contact,!!s.unphotographed_contact],
+  ];
+  for (const [label,good,bad] of items) {
+    const mark=good?"✓":bad?"!":"·";
+    const pill=node("span",`${mark} ${label}`,"flag "+(bad?"bad":good?"good":"warn"));
+    flags.append(pill);
+  }
+  card.append(flags);root.append(card);
+}
 function listOptions(field) {
   if (field==="asset" || field==="other_asset") return state.assets.map(item=>[item.id,item.name]);
   if (field==="layer" || field==="other_layer" || field==="front" || field==="back") {
@@ -466,7 +526,16 @@ function listOptions(field) {
 }
 function groupField(name, keys, values) {
   const set=node("fieldset");set.dataset.group=name;
-  set.append(node("legend",titleFor(name)));
+  const legend=node("legend",titleFor(name));
+  if (pointFields.has(name)) {
+    const pick=button("Pick on image",()=>{
+      state.pickField=name;
+      state.dragTarget=null;
+      notify(`Click the image to set ${titleFor(name).toLowerCase()}.`);
+    },"quiet pick-button",`Pick ${titleFor(name)} on image`);
+    legend.append(" ",pick);
+  }
+  set.append(legend);
   const grid=node("div","","coordinate-fields"+(keys.length===2?" two":""));
   keys.forEach((key,index) => grid.append(inputField(key,`tool-${name}-${index}`,{
     type:"number",step:name==="pivot"?".01":"any",value:values[index]??"",
@@ -476,6 +545,7 @@ function groupField(name, keys, values) {
 }
 function renderToolFields(vals={}) {
   const tool=toolByKey();const root=$("tool-fields");
+  state.pickField=null;state.dragTarget=null;state.railPick=null;
   root.replaceChildren();
   $("tool-detail").textContent=tool?.details || "";
   $("derive").classList.toggle("hidden",!tool?.derived);
@@ -495,8 +565,20 @@ function renderToolFields(vals={}) {
     if (jsonFields.has(field)) {
       const wrap=node("label",titleFor(field));
       const box=node("textarea");box.id=`tool-${field}`;box.value=value?JSON.stringify(value):"";
-      box.placeholder=field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]':'[{"reference":[120,80],"moving":[119,80]}]';
-      wrap.append(box);root.append(wrap);continue;
+      box.placeholder=field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]'
+        :field==="holes"?'[{"x":240,"y":170,"width":34,"height":28}]'
+        :field==="front_ruler"||field==="back_ruler"?'{"start":[0,0],"end":[120,0],"millimeters":100}'
+        :field==="photo_fits"?'[{"id":"photo-1","take":"A","order":30,"front_points":[[12,80],[90,82]],"back_points":[[20,90],[150,92]]}]'
+        :'[{"reference":[120,80],"moving":[119,80]}]';
+      wrap.append(box);root.append(wrap);
+      if (field==="holes") {
+        const pickHole=button("Drag next hole on image",()=>{
+          state.dragTarget="holes";
+          notify("Drag a rectangle on the stage to append a certified hole frame.");
+        },"quiet");
+        pickHole.type="button";wrap.append(pickHole);
+      }
+      continue;
     }
     const select=listOptions(field)||choicesByTool[field]?.[tool.key];
     if (select) {
@@ -507,6 +589,68 @@ function renderToolFields(vals={}) {
     const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":"number";
     root.append(inputField(titleFor(field),`tool-${field}`,{type,step:"any",value:value??(coloredFields.get(field)??(["protect_edge","smooth"].includes(field)?true:""))}));
   }
+  if (tool.key==="pair-match") renderRailLedger(actual.photo_fits,true);
+}
+function pointRowsText(points) {
+  return (points||[]).map(p => Array.isArray(p)?`${p[0]},${p[1]}`:`${p.x},${p.y}`).join("\n");
+}
+function parsePointLines(text) {
+  return text.split("\n").map(line=>line.trim()).filter(Boolean).map(line=>{
+    const parts=line.split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (parts.length<2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) throw new Error("Use one x,y point per line.");
+    return [parts[0],parts[1]];
+  });
+}
+function renderRailLedger(initial,reset=false) {
+  if (reset || !Array.isArray(state.railDraft)) state.railDraft=Array.isArray(initial)?structuredClone(initial):[];
+  let host=$("rail-ledger");
+  if (!host) {
+    host=node("section","","rail-ledger");host.id="rail-ledger";
+    $("tool-fields").append(host);
+  }
+  host.replaceChildren();
+  const heading=node("div","","ledger-heading");
+  heading.append(node("h3","Photo marker ledger"));
+  heading.append(button("Add photo",()=>{
+    state.railDraft.push({id:`photo-${state.railDraft.length+1}`,take:"",order:state.frame,
+      front_points:[],back_points:[]});
+    syncRailLedger();renderRailLedger();
+  },"quiet"));
+  host.append(heading);
+  if (!state.railDraft.length) host.append(node("p","Add one entry per capture. Blank photos are allowed.","panel-note"));
+  state.railDraft.forEach((photo,i)=>{
+    const card=node("fieldset","","take-card rail-photo");
+    const top=node("div","","form-pair");
+    const idInput=inputField("Photo / frame",`rail-id-${i}`,{value:photo.id??""});
+    const orderInput=inputField("Order / original frame",`rail-order-${i}`,{type:"number",value:photo.order??""});
+    top.append(idInput,orderInput);card.append(top);
+    const takeInput=inputField("Take / rail strip",`rail-take-${i}`,{value:photo.take??""});card.append(takeInput);
+    const timeInput=inputField("Capture time (seconds, optional)",`rail-time-${i}`,{type:"number",step:"any",value:photo.time_seconds??""});card.append(timeInput);
+    takeInput.querySelector("input").addEventListener("input",e=>photo.take=e.target.value);
+    timeInput.querySelector("input").addEventListener("input",e=>photo.time_seconds=e.target.value===""?undefined:Number(e.target.value));
+    idInput.querySelector("input").addEventListener("input",e=>photo.id=e.target.value);
+    orderInput.querySelector("input").addEventListener("input",e=>photo.order=e.target.value===""?"":Number(e.target.value));
+    for (const key of ["front_points","back_points"]) {
+      const label=node("label",key==="front_points"?"Front layer marks (one x,y per line)":"Back layer marks (one x,y per line)");
+      const area=node("textarea");area.rows=3;area.value=pointRowsText(photo[key]);
+      area.addEventListener("change",()=>{try{photo[key]=parsePointLines(area.value);syncRailLedger();}catch(e){notify(e.message,true);}});
+      label.append(area);
+      const actions=node("div","","actions");
+      const arm=button(state.railPick?.i===i && state.railPick.key===key?"Picking… click image":"Pick points",()=>{
+        state.railPick={i,key};state.pickField=null;
+        notify(`Click ${key.startsWith("front")?"front":"back"} marks; clicks append until you choose another field.`);
+      },"quiet");
+      const clear=button("Clear",()=>{photo[key]=[];syncRailLedger();renderRailLedger();},"quiet");
+      actions.append(arm,clear);label.append(actions);card.append(label);
+    }
+    card.append(button("Remove photo",()=>{state.railDraft.splice(i,1);syncRailLedger();renderRailLedger();},"quiet"));
+    host.append(card);
+  });
+  syncRailLedger();
+}
+function syncRailLedger() {
+  const box=$("tool-photo_fits");
+  if (box) box.value=JSON.stringify(state.railDraft,null,2);
 }
 function collectTool() {
   const tool=toolByKey();const values={};
@@ -557,7 +701,9 @@ function showResult(result, title) {
     const metric=node("div","","metric");metric.append(node("span",titleFor(name)),node("strong",formatValue(value)));
     metrics.append(metric);
   }
-  root.append(metrics); 
+  root.append(metrics);
+  if (result.plans) renderPlanChoices(result,root);
+  if (result.geometry) renderRodStatus(result,root);
   if (result.rows.length) {
     const wrap=node("div","","inspector-table"), table=node("table"), tr=node("tr");
     const header=node("thead"), body=node("tbody");
@@ -585,6 +731,19 @@ function cropPoint(event) {
 }
 function putSelection(name, values) {
   values.forEach((value,i)=>{const input=$(`tool-${name}-${i}`);if(input) input.value=value;});
+}
+function appendHoleFrame(rect) {
+  const input=$("tool-holes");
+  if (!input) return;
+  let holes=[];
+  if (input.value.trim()) {
+    try { holes=JSON.parse(input.value); }
+    catch { throw new Error("Fix the holes JSON before dragging another frame."); }
+  }
+  if (!Array.isArray(holes)) holes=[];
+  holes.push(rect);
+  input.value=JSON.stringify(holes,null,2);
+  notify(`Hole ${holes.length} framed.`);
 }
 function showDrag(a,b) {
   const overlay=$("witness-area");
@@ -682,19 +841,45 @@ $("image-plane").addEventListener("pointerdown",event=>{
 });
 $("image-plane").addEventListener("pointermove",event=>{
   if(!state.pointer)return;
-  const current=cropPoint(event);if(current&&toolByKey()?.fields.includes("area"))showDrag(state.pointer,current);
+  const current=cropPoint(event);if(!current)return;
+  const tool=toolByKey();
+  if(tool?.fields.includes("area") || state.dragTarget==="holes")showDrag(state.pointer,current);
 });
 $("image-plane").addEventListener("pointerup",event=>{
   const first=state.pointer;state.pointer=null;if(!first)return;
   const last=cropPoint(event);if(!last)return;
   const tool=toolByKey();
-  if(tool?.fields.includes("area") && (Math.abs(last.x-first.x)>3 || Math.abs(last.y-first.y)>3)) {
+  const dragged=Math.abs(last.x-first.x)>3 || Math.abs(last.y-first.y)>3;
+  if (!dragged && state.railPick) {
+    const {i,key}=state.railPick;
+    const photo=state.railDraft?.[i];
+    if (photo) {
+      if (!Array.isArray(photo[key])) photo[key]=[];
+      photo[key].push([last.x,last.y]);
+      syncRailLedger();renderRailLedger();
+    }
+    return;
+  }
+  if (dragged && state.dragTarget==="holes") {
+    try {
+      appendHoleFrame({x:Math.min(first.x,last.x),y:Math.min(first.y,last.y),
+        width:Math.abs(first.x-last.x)+1,height:Math.abs(first.y-last.y)+1});
+    } catch (error) { notify(error.message,true); }
+    state.dragTarget=null;
+    $("witness-area").classList.add("hidden");
+    return;
+  }
+  if(tool?.fields.includes("area") && dragged) {
     putSelection("area",[Math.min(first.x,last.x),Math.min(first.y,last.y),Math.abs(first.x-last.x)+1,Math.abs(first.y-last.y)+1]);
     showDrag(first,last);return;
   }
-  const target=tool?.fields.includes("point")?"point":tool?.fields.includes("sample")?"sample":null;
+  let target=state.pickField && tool?.fields.includes(state.pickField)?state.pickField:null;
+  if (!target) target=tool?.fields.includes("point")?"point":tool?.fields.includes("sample")?"sample":null;
   if (!target) return;
-  putSelection(target,[last.x,last.y]);const marker=$("witness-point");
+  putSelection(target,[last.x,last.y]);
+  if (target==="handle") state.pickField="target";
+  else if (target.endsWith("_start")) state.pickField=target.replace("_start","_end");
+  const marker=$("witness-point");
   marker.style.left=`${100*last.fx}%`;marker.style.top=`${100*last.fy}%`;marker.classList.remove("hidden");
 });
 $("image-plane").addEventListener("pointercancel",()=>{state.pointer=null;});

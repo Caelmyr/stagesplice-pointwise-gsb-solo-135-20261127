@@ -39,7 +39,8 @@ The default outside Docker is the ignored `.local` directory.
 - **Stage evidence** shows alpha, source coordinates, actual foreground contribution, opaque gaps and overlaps.
 - **Motion** compares pivots, placement jumps, held exposures, performer bounds and anchor distances.
 - **Cutout** measures alpha islands, edge width and line crossings, maps texture and keeps edits as independent working copies.
-- **Registration** supports a manual pair fit and a bounded single-frame translation search. The border reading distinguishes shared and single-source evidence.
+- **Registration** supports a manual pair fit and a bounded single-frame translation search. The border reading distinguishes shared and single-source evidence. In **Manual camera fit**, the photo marker ledger records unique front/back marks, checks both rulers' rail offsets and take speed, and compares maximum-marker and minimum-bottleneck plans above your minimum photo count.
+- **Physical ruler** keeps ordinary same-layer ruler readings and adds an oblique rod check: enter the handle projection, back target, handle height, layer gap, diameter and framed empty holes to measure true slant length and test the full elliptical front-plane section. Paper contact and pixels outside the original capture are reported separately.
 - **Lighting and focus** use sufficient opacity to read tone, contrast, color, shadow clipping and texture.
   These are support-based comparisons under the same shot setup.
 - **Framing** checks aspect ratios, guides, effective ruler length and visible title-safe areas.
