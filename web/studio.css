@@ -128,3 +128,21 @@ dialog::backdrop{background:#0e1918b8}
 @media(max-width:1230px){.workspace{grid-template-columns:178px minmax(340px,1fr) 276px}.center{padding:20px 14px}.brand{min-width:146px}.appbar{gap:12px;padding:0 14px}.tabs button{padding:0 11px}}
 @media(max-width:930px){.workspace{grid-template-columns:152px minmax(0,1fr)}.workpanel{grid-column:1/-1;border-top:1px solid var(--line);max-height:none}.appbar{height:auto;min-height:62px;flex-wrap:wrap;padding:8px 12px}.tabs{order:3;flex:1 0 90%;height:43px}.tabs button{height:100%}.side-scroll{max-height:695px}.panel>form{max-width:560px}.panel select{max-width:560px}.viewport{min-height:280px}}
 @media(max-width:560px){.workspace{display:block}.side-scroll{display:grid;grid-template-columns:1fr 1fr;max-height:195px}.side-scroll section{padding:8px}.side-scroll #source-section{display:none}.connection{display:none}.header-controls button{padding:6px;font-size:11px}.brand{min-width:100px}.center{padding:12px;gap:10px}.stage-toolbar{align-items:start}.scene-title h1{font-size:27px}.stage-switch{display:block}.stage-switch select{min-width:auto}.viewport{min-height:230px}.timeline-toolbar #show-keynotes{font-size:11px;padding:4px}}
+.rep-swap{display:grid;gap:9px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
+.rep-swap h3{margin:0;font:16px Georgia,serif;color:var(--white)}
+.rep-spans{display:grid;gap:6px}
+.rep-span-row{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#192824;border:1px solid var(--line);border-radius:5px;padding:6px 8px;font-size:11px;color:#d9e4d6}
+.rep-span-row button{padding:4px 8px;flex:none}
+.copies-editor{display:grid;gap:7px}
+.copies-rows{display:grid;gap:7px}
+.copy-row{display:grid;grid-template-columns:minmax(0,1.4fr) 64px 64px auto;gap:6px;align-items:end}
+.copy-row label{font-size:10px}
+.copy-row input,.copy-row select{min-height:32px;padding:5px 6px}
+.copy-row>button{padding:6px 9px}
+.plan-cards{display:grid;gap:9px}
+.plan-card{display:grid;gap:7px;border:1px solid #485f51;border-radius:7px;padding:9px;background:#1d2c27}
+.plan-card h3{margin:0;font-size:13px;color:var(--gold)}
+.plan-metric{font-size:11px;color:var(--soft);margin:0}
+.plan-assignment{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px}
+.plan-assignment span{overflow-wrap:anywhere}
+.plan-assignment button{flex:none;padding:5px 8px}

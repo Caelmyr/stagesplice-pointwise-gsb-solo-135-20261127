@@ -28,10 +28,16 @@ The default outside Docker is the ignored `.local` directory.
    An explicit image-free key clears a layer. Between keys you can hold or interpolate the same source.
 3. In **Capture slates**, give original captures their camera frame numbers and mark the ones checked on set.
    **Take join preview** compares two originals over the same witness region.
-4. In **Inspect**, choose a reading. Stage and source pixel coordinates keep their own units.
+4. In **Inspect → Cutout → Compare translated matte stencils**, keep the original two-image `dx/dy` check, or add several translated crops with their origin offsets.
+   The readout frames the original region each crop would actually use, marks coverage and color eligibility against the difference you enter, and offers two adoptable sets: the fewest sources that cover every region, and the lowest-color-drift set inside your source-count cap.
+   Use **Use in Frame placement**, then in **Frame placement → Representative swap** choose an existing layer and a short frame interval.
+   The interval only re-sources the imagery: poses, linear interpolation and the original keys are untouched, so keys outside (and on either side of) a cut between two linear keys keep interpolating as before.
+   The original alpha is retained, so a representative can never fill a real photographed gap with another version's pixels.
+   If the representative misses evidence in the exposed region, adoption is refused and the original shot is kept.
+5. In **Inspect**, choose a reading. Stage and source pixel coordinates keep their own units.
    Drag a witness rectangle on the matching preview or fill coordinates directly.
-5. Use **Retake notes** and **Retake board** to arrange a fresh check on set.
-6. Export a single PNG, a PNG sequence, a motion preview, a contact sheet, crew timing or an original-source bundle.
+6. Use **Retake notes** and **Retake board** to arrange a fresh check on set.
+7. Export a single PNG, a PNG sequence, a motion preview, a contact sheet, crew timing or an original-source bundle.
    The source bundle can reopen as a new shot. Tick the option to include unplaced source images if you want their capture slates in the copy.
 
 ## Measurements

@@ -9,10 +9,10 @@ import os
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from . import archive, demo, takes
+from . import archive, demo, representatives, takes
 from .composite import RenderContext, TileCache
 from .exports import DOWNLOADS, usable_name
-from .model import Box, Conflict, Missing, StudioError, choice, document, label, whole
+from .model import Box, Conflict, Missing, RepSpan, StudioError, choice, document, label, whole
 from .pixels import MAX_UPLOAD, down_fitted, pixel_bytes
 from .store import CLIP_KINDS, Studio
 from .toolset import asset_transform, descriptors, run_tool
@@ -214,6 +214,74 @@ def create_app(directory=None):
     def inspect(shot_id,key):
         state=context(shot_id)
         return jsonify(_rounded(run_tool(state,key,_input())))
+
+    def _plan_representatives(shot_id):
+        state=context(shot_id)
+        return jsonify(_rounded(representatives.plan_representatives(state,_input())))
+
+    app.add_url_rule("/api/shots/<shot_id>/representatives/plan","rep_plan",
+                     _plan_representatives,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/representative-plans","rep_plan_plural",
+                     _plan_representatives,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/crop-plans","crop_plan_alias",
+                     _plan_representatives,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/rep-plans","rep_plan_alias",
+                     _plan_representatives,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/stencils/plan","stencil_plan_alias",
+                     _plan_representatives,methods=["POST"])
+
+    @app.post("/api/shots/<shot_id>/representatives/evaluate")
+    def evaluate_representative(shot_id):
+        state=context(shot_id)
+        return jsonify(representatives.evaluate_swap(state,_input()))
+
+    def _apply_representative(shot_id):
+        raw=_input()
+        state=context(shot_id)
+        report=representatives.evaluate_swap(state,raw)
+        if not report.get("ok"):
+            # Evidence / coverage failure: the original film is retained.
+            payload=_serial_shot(studio,state.shot)
+            payload.update(report)
+            return jsonify(payload),200
+        scene=state.shot.scene
+        layer=scene.layer(raw.get("layer",raw.get("layer_id")))
+        span=RepSpan.parse(raw,scene.first,scene.last,layer=layer.id)
+        new_scene=representatives.append_span(scene,span)
+        expected=raw.get("revision",state.shot.revision)
+        saved=studio.save(shot_id,whole(expected,"opened revision",1,1_000_000),
+                         new_scene.to_dict())
+        payload=_serial_shot(studio,saved)
+        report.update(adopted=True,changed=True,kept_original=False,revision=saved.revision)
+        payload.update(report)
+        return jsonify(payload),200
+
+    app.add_url_rule("/api/shots/<shot_id>/representatives/apply","rep_apply",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/representative-spans","rep_spans_alias",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/rep-spans","rep_span_short_alias",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/representatives","rep_apply_collection",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/swaps","swap_apply_alias",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/source-swaps","source_swap_alias",
+                     _apply_representative,methods=["POST"])
+    app.add_url_rule("/api/shots/<shot_id>/adopt-representative","adopt_rep_alias",
+                     _apply_representative,methods=["POST"])
+
+    @app.post("/api/shots/<shot_id>/representatives/remove")
+    def remove_representative(shot_id):
+        raw=_input()
+        shot=studio.shot(shot_id)
+        new_scene,removed=representatives.remove_spans(
+            shot.scene, layer_id=raw.get("layer",raw.get("layer_id")),
+            span_id=raw.get("id",raw.get("span_id")),
+            start=raw.get("start",raw.get("first")), end=raw.get("end",raw.get("last")))
+        expected=raw.get("revision",shot.revision)
+        saved=studio.save(shot_id,whole(expected,"opened revision",1,1_000_000),new_scene.to_dict())
+        return jsonify({**_serial_shot(studio,saved),"removed":removed}),200
 
     @app.post("/api/shots/<shot_id>/working-copy/<key>")
     def work_copy(shot_id,key):

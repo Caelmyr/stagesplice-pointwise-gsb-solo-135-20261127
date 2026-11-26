@@ -197,10 +197,25 @@ def read_archive(raw):
 def _remap_scene(scene, images, requested_name):
     raw=scene.to_dict()
     raw["name"]=requested_name
+
+    def remap_span(row):
+        if row.get("asset") is not None:
+            row["asset"]=images[row["asset"]]
+        if row.get("source_asset") is not None:
+            row["source_asset"]=images[row["source_asset"]]
+
     for layer in raw["layers"]:
         for row in layer["keys"]:
             if row["asset"] is not None:
                 row["asset"]=images[row["asset"]]
+        for field in ("representatives","rep_spans","source_swaps","swaps",
+                      "replacements","overrides","standins"):
+            for row in layer.get(field,[]) or []:
+                remap_span(row)
+    for field in ("representatives","rep_spans","source_swaps","swaps",
+                  "replacements","overrides","standins"):
+        for row in raw.get(field,[]) or []:
+            remap_span(row)
     return Scene.parse(raw)
 
 

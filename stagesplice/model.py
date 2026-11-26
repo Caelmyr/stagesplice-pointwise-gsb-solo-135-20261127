@@ -264,6 +264,114 @@ class Keyframe:
         )
 
 
+REP_SPAN_KEYS = (
+    "representatives", "representative_spans", "rep_spans", "rep_ranges",
+    "source_representatives", "image_representatives",
+    "source_swaps", "image_swaps", "frame_swaps", "swaps",
+    "replacements", "replacement_spans", "overrides", "source_overrides",
+    "standins", "stand_ins", "source_spans", "source_ranges", "asset_ranges",
+    "image_ranges", "interval_sources",
+)
+
+
+@dataclass(frozen=True)
+class RepSpan:
+    """A non-destructive interval that re-sources a layer's imagery.
+
+    Keyframes and their interpolation are never rewritten: the span only asks
+    the compositor to sample a translated representative crop for frames
+    inside ``start..end`` while keeping the original pose path and alpha.
+    """
+
+    start: int
+    end: int
+    asset: str
+    origin: tuple[float, float] = (0, 0)
+    source_asset: str | None = None
+    layer: str | None = None
+    id: str | None = None
+    note: str = ""
+    preserve_gaps: bool = True
+
+    @classmethod
+    def parse(cls, value, first, last, *, layer=None):
+        raw = document(value, "representative span")
+        span = raw.get("span")
+        if span is None:
+            span = raw.get("frames", raw.get("range", raw.get("interval")))
+        start = raw.get("start", raw.get("first", raw.get("frame_start", raw.get("from"))))
+        end = raw.get("end", raw.get("last", raw.get("stop", raw.get("frame_end", raw.get("to")))))
+        if span is not None and start is None and end is None:
+            pair = list_value(span, "representative span", 2, 2)
+            start, end = pair[0], pair[1]
+        start = whole(start, "representative first frame", first, last)
+        end = whole(end, "representative last frame", start, last, start)
+        asset_value = raw.get("asset")
+        if asset_value in (None, ""):
+            for alias in ("asset_id", "representative", "representative_asset", "rep_asset",
+                          "rep", "replacement_asset", "replacement", "image", "source_id"):
+                if raw.get(alias) not in (None, ""):
+                    asset_value = raw[alias]
+                    break
+        asset = token(asset_value, "representative asset ID") if asset_value not in (None, "") else None
+        if asset is None:
+            raise StudioError("A representative span needs an image")
+        origin_value = raw.get("origin", raw.get("offset", raw.get("origin_offset")))
+        if origin_value is None:
+            ox = number(raw.get("ox", raw.get("dx", 0)), "representative origin x", -16384, 16384, 0)
+            oy = number(raw.get("oy", raw.get("dy", 0)), "representative origin y", -16384, 16384, 0)
+            origin = (ox, oy)
+        elif isinstance(origin_value, Mapping):
+            origin = (
+                number(origin_value.get("x", origin_value.get("ox", origin_value.get("dx", 0))),
+                       "representative origin x", -16384, 16384, 0),
+                number(origin_value.get("y", origin_value.get("oy", origin_value.get("dy", 0))),
+                       "representative origin y", -16384, 16384, 0),
+            )
+        else:
+            pair = list_value(origin_value, "representative origin", 2, 2)
+            origin = (
+                number(pair[0], "representative origin x", -16384, 16384),
+                number(pair[1], "representative origin y", -16384, 16384),
+            )
+        source_value = raw.get("source_asset", raw.get("original_asset", raw.get("target_asset")))
+        source_asset = token(source_value, "replaced source ID") if source_value not in (None, "") else None
+        layer_value = raw.get("layer", raw.get("layer_id", layer))
+        layer_id = token(layer_value, "representative layer ID") if layer_value not in (None, "") else layer
+        span_id = raw.get("id", raw.get("span_id"))
+        return cls(
+            start=start, end=end, asset=asset, origin=(float(origin[0]), float(origin[1])),
+            source_asset=source_asset, layer=layer_id,
+            id=token(span_id, "representative span ID") if span_id not in (None, "") else None,
+            note=label(raw.get("note"), "representative note", 240),
+            preserve_gaps=switch(raw.get("preserve_gaps", raw.get("keep_gaps")), "preserve gaps", True),
+        )
+
+    def key(self):
+        return (self.layer, self.start, self.end, self.asset,
+                self.source_asset, self.origin[0], self.origin[1])
+
+    def covers(self, frame, source_asset=None):
+        if not self.start <= frame <= self.end:
+            return False
+        if self.source_asset is None or source_asset is None:
+            return True
+        return self.source_asset == source_asset
+
+    def to_dict(self, *, with_layer=True):
+        result = dict(start=self.start, end=self.end, asset=self.asset,
+                      origin=[self.origin[0], self.origin[1]], preserve_gaps=self.preserve_gaps)
+        if self.id is not None:
+            result["id"] = self.id
+        if with_layer and self.layer is not None:
+            result["layer"] = self.layer
+        if self.source_asset is not None:
+            result["source_asset"] = self.source_asset
+        if self.note:
+            result["note"] = self.note
+        return result
+
+
 @dataclass(frozen=True)
 class Layer:
     id: str
@@ -272,6 +380,7 @@ class Layer:
     locked: bool
     keys: tuple[Keyframe, ...]
     role: str
+    reps: tuple[RepSpan, ...] = ()
 
     @classmethod
     def parse(cls, raw, first, last):
@@ -280,6 +389,7 @@ class Layer:
         keys = tuple(sorted((Keyframe.parse(row, first, last) for row in keys), key=lambda row: row.frame))
         if len({key.frame for key in keys}) != len(keys):
             raise StudioError("A layer can only have one keyframe at each shot frame")
+        reps = _parse_rep_containers(raw, first, last, layer=raw.get("id"))
         return cls(
             id=token(raw.get("id"), "layer ID"),
             name=label(raw.get("name"), "layer name", 64, "Untitled layer"),
@@ -287,11 +397,15 @@ class Layer:
             locked=switch(raw.get("locked"), "protected"),
             keys=keys,
             role=choice(raw.get("role"), "layer role", ("set", "performer", "prop", "overlay"), "prop"),
+            reps=reps,
         )
 
     def to_dict(self):
-        return dict(id=self.id, name=self.name, visible=self.visible, locked=self.locked,
-                    keys=[key.to_dict() for key in self.keys], role=self.role)
+        result = dict(id=self.id, name=self.name, visible=self.visible, locked=self.locked,
+                      keys=[key.to_dict() for key in self.keys], role=self.role)
+        if self.reps:
+            result["representatives"] = [span.to_dict(with_layer=False) for span in self.reps]
+        return result
 
     def active(self, frame):
         prior = None
@@ -302,6 +416,28 @@ class Layer:
                 break
             prior = key
         return prior
+
+
+def _as_entries(value):
+    if isinstance(value, Mapping):
+        return [value]
+    return value
+
+
+def _parse_rep_containers(raw, first, last, *, layer):
+    """Read representative spans from any of the accepted field aliases."""
+    spans = []
+    seen = set()
+    for field in REP_SPAN_KEYS:
+        value = raw.get(field) if isinstance(raw, Mapping) else None
+        if value is None:
+            continue
+        for entry in list_value(_as_entries(value), field, MAX_FRAMES):
+            span = RepSpan.parse(entry, first, last, layer=layer)
+            if span.key() not in seen:
+                seen.add(span.key())
+                spans.append(span)
+    return tuple(spans)
 
 
 @dataclass(frozen=True)
@@ -342,6 +478,7 @@ class Scene:
     notes: tuple[RetakeNote, ...]
     backdrop: str
     pixel_aspect: float
+    representatives: tuple[RepSpan, ...] = ()
 
     @classmethod
     def parse(cls, raw):
@@ -352,8 +489,8 @@ class Scene:
             raise StudioError("The canvas is limited to 8,388,608 pixels")
         first = whole(raw.get("first"), "first frame", 1, 100_000, 1)
         last = whole(raw.get("last"), "last frame", first, first + MAX_FRAMES - 1, first + 11)
-        layers = tuple(Layer.parse(row, first, last)
-                       for row in list_value(raw.get("layers", []), "layers", MAX_LAYERS))
+        layer_rows = list_value(raw.get("layers", []), "layers", MAX_LAYERS)
+        layers = tuple(Layer.parse(row, first, last) for row in layer_rows)
         ids = {layer.id for layer in layers}
         if len(ids) != len(layers):
             raise StudioError("Layer IDs must be unique")
@@ -361,6 +498,7 @@ class Scene:
                       for row in list_value(raw.get("notes", []), "retake notes", 240))
         if any(row.layer is not None and row.layer not in ids for row in notes):
             raise StudioError("A retake note refers to a missing layer")
+        representatives = _scene_reps(raw, layer_rows, layers, first, last, ids)
         return cls(
             name=label(raw.get("name"), "scene name", 100, "Untitled shot"),
             width=width,
@@ -372,6 +510,7 @@ class Scene:
             notes=notes,
             backdrop=rect_color(raw.get("backdrop", "#202632")),
             pixel_aspect=number(raw.get("pixel_aspect"), "pixel aspect", .5, 2, 1),
+            representatives=representatives,
         )
 
     @property
@@ -391,11 +530,70 @@ class Scene:
                 return layer
         raise Missing("That layer is missing")
 
+    def spans_for(self, layer_id):
+        return tuple(span for span in self.representatives if span.layer == layer_id)
+
     def asset_ids(self):
-        return {key.asset for layer in self.layers for key in layer.keys if key.asset}
+        used = {key.asset for layer in self.layers for key in layer.keys if key.asset}
+        used.update(span.asset for span in self.representatives if span.asset)
+        used.update(span.source_asset for span in self.representatives if span.source_asset)
+        return used
 
     def to_dict(self):
-        return dict(name=self.name, width=self.width, height=self.height, first=self.first,
-                    last=self.last, fps=self.fps, layers=[row.to_dict() for row in self.layers],
-                    notes=[row.to_dict() for row in self.notes], backdrop=self.backdrop,
-                    pixel_aspect=self.pixel_aspect)
+        result = dict(name=self.name, width=self.width, height=self.height, first=self.first,
+                      last=self.last, fps=self.fps,
+                      layers=[_layer_dict_with_spans(layer, self.representatives)
+                              for layer in self.layers],
+                      notes=[row.to_dict() for row in self.notes], backdrop=self.backdrop,
+                      pixel_aspect=self.pixel_aspect)
+        if self.representatives:
+            result["representatives"] = [span.to_dict() for span in self.representatives]
+        return result
+
+
+def _layer_dict_with_spans(layer, scene_spans):
+    """Serialize a layer, merging scene-level spans that target it."""
+    own_keys = {span.key() for span in layer.reps}
+    extra = [span for span in scene_spans
+             if span.layer == layer.id and span.key() not in own_keys]
+    data = layer.to_dict()
+    if not extra:
+        return data
+    merged = list(data.get("representatives", []))
+    for span in extra:
+        merged.append(span.to_dict(with_layer=False))
+    data["representatives"] = merged
+    return data
+
+
+def _scene_reps(raw, layer_rows, layers, first, last, layer_ids):
+    spans = []
+    seen = set()
+
+    def add(span):
+        if span.layer is None:
+            raise StudioError("A representative span must name a layer")
+        if span.layer not in layer_ids:
+            raise StudioError("A representative span refers to a missing layer")
+        if span.key() not in seen:
+            seen.add(span.key())
+            spans.append(span)
+
+    # Canonical / aliased scene-level containers. Entries without a layer id
+    # belong to a layer-scoped container and are recovered from Layer.reps.
+    for field in REP_SPAN_KEYS:
+        value = raw.get(field)
+        if value is None:
+            continue
+        for entry in list_value(_as_entries(value), field, MAX_FRAMES):
+            row = document(entry, field)
+            if row.get("layer", row.get("layer_id")) is None:
+                continue
+            add(RepSpan.parse(row, first, last))
+
+    # Layer-scoped aliases already parsed on each Layer; recover and tag them.
+    for layer in layers:
+        for span in layer.reps:
+            tagged = RepSpan(**{**span.__dict__, "layer": layer.id}) if span.layer is None else span
+            add(tagged)
+    return tuple(spans)

@@ -9,7 +9,7 @@ const node = (tag, value="", className="") => {
 };
 const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], frame:null,
   layer:null, asset:null, tab:"stage", tool:"slate-join", imagePreview:null, pointer:null,
-  playing:null, dialogAction:null, notice:null};
+  playing:null, dialogAction:null, notice:null, repCopies:[], repPlan:null};
 
 function notify(message, error=false) {
   const bar = $("notice");
@@ -174,6 +174,59 @@ function renderPlacement() {
   $("placement-message").textContent=!layer?"Choose a layer and an imported image.":layer.locked?
     `${layer.name} is locked.`:cue?.frame===state.frame?`${layer.name} · key at frame ${state.frame}`:
     cue?`${layer.name} · continues from frame ${cue.frame}`:`${layer.name} · no image at frame ${state.frame}`;
+  renderRepSwap();
+}
+
+function repSpanList() {
+  const scene=state.shot?.scene;
+  if (!scene || !state.layer) return [];
+  const top=(scene.representatives||[]).filter(s=>s.layer===state.layer);
+  const layer=currentLayer();
+  const nested=(layer?.representatives||[]).map(s=>({...s,layer:state.layer}));
+  const seen=new Set(); const all=[];
+  for (const span of [...top,...nested]) {
+    const key=`${span.start}-${span.end}-${span.asset}-${span.source_asset||""}`;
+    if (!seen.has(key)) {seen.add(key); all.push(span);}
+  }
+  return all.sort((a,b)=>a.start-b.start);
+}
+function renderRepSwap() {
+  const select=$("rep-asset");
+  if (!select) return;
+  const choices=state.assets.map(item=>[item.id,item.name]);
+  const planned=state.repPlan?.assignment;
+  populate(select,choices,planned?.asset || $("rep-asset").value || activeKey()?.asset,"Choose image");
+  if (planned?.origin) {$("rep-ox").value=planned.origin[0]??0;$("rep-oy").value=planned.origin[1]??0;state.repPlan=null;}
+  if ($("rep-start").value==="") $("rep-start").value=state.frame ?? "";
+  if ($("rep-end").value==="") $("rep-end").value=state.frame ?? "";
+  const view=$("rep-spans"); view.replaceChildren();
+  const spans=repSpanList();
+  for (const span of spans) {
+    const asset=state.assets.find(a=>a.id===span.asset);
+    const row=node("div","","rep-span-row");
+    row.append(node("span",`#${span.start}–${span.end} · ${asset?.name||span.asset} · origin ${span.origin?.[0]??0},${span.origin?.[1]??0}`));
+    const del=button("Remove",async()=>{
+      const result=await json(endpoint("/representatives/remove"),
+        {method:"POST",data:{layer:state.layer,start:span.start,end:span.end,revision:state.shot.revision}});
+      absorb(result); notify("Representative interval removed; keys unchanged.");
+    },"quiet","Remove representative interval");
+    row.append(del); view.append(row);
+  }
+  $("rep-apply").disabled=!state.layer;
+}
+async function applyRepSwap() {
+  if (!state.layer) {notify("Choose a layer first.",true);return;}
+  const asset=$("rep-asset").value;
+  if (!asset) {notify("Choose a representative image.",true);return;}
+  const start=Number($("rep-start").value), end=Number($("rep-end").value);
+  if (!Number.isInteger(start)||!Number.isInteger(end)||end<start)
+    {notify("Give a valid first and last frame.",true);return;}
+  const body={layer:state.layer,start,end,asset,
+    origin:[Number($("rep-ox").value||0),Number($("rep-oy").value||0)],revision:state.shot.revision};
+  const result=await json(endpoint("/representatives/apply"),{method:"POST",data:body});
+  absorb(result);
+  if (result.adopted) notify("Representative applied to the interval; original keys retained.");
+  else notify((result.reasons||["The exposed region does not match."]).join(" ")+" Original film kept.",true);
 }
 function renderTakes() {
   const area=$("takes"); area.replaceChildren();
@@ -448,11 +501,13 @@ const choicesByTool={
   operation:{choke:[["choke","Choke"],["soften","Soften"]]},
   display:{"light-match":[["difference","Difference"],["corrected","Gain preview"]]},
   connectivity:{"alpha-islands":[["4","4 neighbors"],["8","8 neighbors"]]},
+  basis:{"representatives":[["auto","Auto (alpha support)"],["support","Matte support only"],["rectangle","Whole framed rectangle"]],
+         "stencils":[["support","Matte support only"],["rectangle","Whole framed rectangle"],["auto","Auto"]]},
 };
 const switchFields=new Set(["include_props","trim","protect_edge","mirror","smooth","landscape"]);
 const coloredFields=new Map([["background","#47a055"],["backing","#f2ebd8"],["dark","#242928"],["light","#ebecdd"],["ink","#34332c"],["paper_tone","#e9dcbb"]]);
 const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end"]);
-const jsonFields=new Set(["spots","pairs","circles"]);
+const jsonFields=new Set(["spots","pairs","circles","regions"]);
 const proofDownloads={"print-layout":"print-proof","slate-gallery":"slate-proof"};
 const titleFor=key=>captions[key]||key.replaceAll("_"," ").replace(/^./, a=>a.toUpperCase());
 function toolByKey(){return state.tools.find(item=>item.key===state.tool);}
@@ -474,6 +529,39 @@ function groupField(name, keys, values) {
   set.append(grid);
   return set;
 }
+function renderCopiesEditor(initial) {
+  if (Array.isArray(initial)) {
+    state.repCopies=initial.map(c=>({asset:c.asset||c.id||"",
+      ox:c.origin?.[0]??c.ox??c.dx??0, oy:c.origin?.[1]??c.oy??c.dy??0}));
+  } else {
+    state.repCopies=[];
+  }
+  const set=node("fieldset","","copies-editor");
+  set.append(node("legend","Translated crops and origin offsets"));
+  const rows=node("div","","copies-rows");
+  function drawRows() {
+    rows.replaceChildren();
+    state.repCopies.forEach((crop,i)=>{
+      const row=node("div","","copy-row");
+      const sel=document.createElement("select");
+      populate(sel,state.assets.map(a=>[a.id,a.name]),crop.asset,"Choose image");
+      sel.addEventListener("change",()=>{crop.asset=sel.value;});
+      const ox=inputField("Origin X",`copy-ox-${i}`,{type:"number",step:"1",value:crop.ox});
+      const oy=inputField("Origin Y",`copy-oy-${i}`,{type:"number",step:"1",value:crop.oy});
+      ox.querySelector("input").addEventListener("input",e=>crop.ox=e.target.value);
+      oy.querySelector("input").addEventListener("input",e=>crop.oy=e.target.value);
+      row.append(sel,ox,oy,button("×",()=>{state.repCopies.splice(i,1);drawRows();},"quiet","Remove crop"));
+      rows.append(row);
+    });
+  }
+  drawRows();
+  const add=button("Add translated crop",()=>{
+    state.repCopies.push({asset:state.asset||state.assets.find(a=>a.kind==="cutout")?.id||state.assets[0]?.id||"",ox:0,oy:0});
+    drawRows();
+  },"quiet");
+  set.append(rows,add);
+  return set;
+}
 function renderToolFields(vals={}) {
   const tool=toolByKey();const root=$("tool-fields");
   root.replaceChildren();
@@ -487,6 +575,7 @@ function renderToolFields(vals={}) {
   const actual={...defaults,...vals};
   for (const field of tool.fields) {
     let value=actual[field];
+    if (field==="copies") { root.append(renderCopiesEditor(value)); continue; }
     const names=field==="area"||field==="other_area"?["X","Y","Width","Height"]:field==="span"?["First","Last"]:pointFields.has(field)?["X","Y"]:null;
     if (names) {
       const ordered=Array.isArray(value)?value:(value?[value.x,value.y,value.width,value.height]:[]);
@@ -507,10 +596,18 @@ function renderToolFields(vals={}) {
     const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":"number";
     root.append(inputField(titleFor(field),`tool-${field}`,{type,step:"any",value:value??(coloredFields.get(field)??(["protect_edge","smooth"].includes(field)?true:""))}));
   }
+  if (tool.key==="stencils") {
+    root.append(renderCopiesEditor(actual.copies));
+    const options=node("div","","form-pair");
+    options.append(inputField("Color difference limit","rep-color-limit",{type:"number",step:"any",value:actual.color_limit??""}));
+    options.append(inputField("Source count cap","rep-source-limit",{type:"number",step:"1",value:actual.source_limit??2}));
+    root.append(options);
+  }
 }
 function collectTool() {
   const tool=toolByKey();const values={};
   for (const field of tool.fields) {
+    if (field==="copies") continue;
     const group=$("tool-fields").querySelector(`[data-group="${field}"]`);
     if (group) {
       const parts=[...group.querySelectorAll("input")].map(control=>control.value);
@@ -527,6 +624,20 @@ function collectTool() {
       try {values[field]=JSON.parse(control.value);} catch {throw new Error(`Check the ${titleFor(field).toLowerCase()} coordinates.`);}
     } else if (control.type==="number") values[field]=Number(control.value);
     else values[field]=control.value;
+  }
+  if (tool && (tool.key==="representatives" || tool.key==="stencils")) {
+    const copies=state.repCopies.filter(copy=>copy.asset).map(copy=>
+      ({asset:copy.asset,origin:[Number(copy.ox)||0,Number(copy.oy)||0]}));
+    if (copies.length) {
+      values.copies=copies;
+      if (tool.key==="stencils") {
+        const colorLimit=$("rep-color-limit")?.value;
+        if (colorLimit!=="" && colorLimit!=null) values.color_limit=Number(colorLimit);
+        const cap=$("rep-source-limit")?.value;
+        if (cap!=="" && cap!=null) values.source_limit=Number(cap);
+        if (!values.basis) values.basis="support";
+      }
+    }
   }
   return values;
 }
@@ -572,6 +683,38 @@ function showResult(result, title) {
     state.imagePreview={data:result.preview,title,width:result.original_dimensions[0],height:result.original_dimensions[1]};
     refreshImage();
   }
+  if (result.plans) root.append(renderPlanCards(result.plans));
+}
+function chooseRepAssignment(assignment) {
+  if (!assignment?.asset) {notify("That plan has no eligible representative for this region.",true);return;}
+  state.repPlan={assignment};
+  setTab("stage");
+  if (!state.layer && state.shot) state.layer=state.shot.scene.layers[0]?.id || null;
+  renderLayers();renderTimeline();renderPlacement();
+  $("rep-start").value=state.frame; $("rep-end").value=state.frame;
+  notify("Representative loaded. Choose the short frame interval in Frame placement.");
+}
+function renderPlanCards(plans) {
+  const wrap=node("div","","plan-cards");
+  const descriptions={fewest:"Fewest source images","color":"Best color within source cap"};
+  for (const key of ["fewest","color"]) {
+    const plan=plans[key]; if (!plan) continue;
+    const card=node("div","","plan-card");
+    card.append(node("h3",descriptions[key]||key));
+    card.append(simple("plan-metric",
+      `${plan.source_count} source${plan.source_count===1?"":"s"} · color drift ${plan.total_color_difference??"—"} · ${plan.feasible?"covers all regions":"does not cover every region"}`));
+    for (const assignment of plan.assignments||[]) {
+      if (!assignment) continue;
+      const line=node("div","","plan-assignment");
+      line.append(node("span",`${assignment.name||assignment.asset} · origin ${assignment.origin?.[0]??0},${assignment.origin?.[1]??0} · Δ ${assignment.color_difference??"—"}`));
+      line.append(button("Use in Frame placement",()=>chooseRepAssignment(assignment),"quiet","Use this representative in Frame placement"));
+      card.append(line);
+    }
+    const first=(plan.assignments||[]).find(Boolean);
+    if (first) card.append(button("Adopt this set",()=>chooseRepAssignment(first),"primary"));
+    wrap.append(card);
+  }
+  return wrap;
 }
 function cropPoint(event) {
   if (state.imagePreview || !state.shot) return null;
@@ -626,6 +769,7 @@ $("delete-key").addEventListener("click",run(async ()=>{
   const layer=draft.layers.find(item=>item.id===state.layer);layer.keys=layer.keys.filter(key=>key.frame!==state.frame);
   await saveScene(draft,"Placement key removed.");
 }));
+$("rep-apply").addEventListener("click",run(applyRepSwap));
 $("viewport-mode").addEventListener("change",()=>{clearPreview();refreshImage();});
 $("clear-preview").addEventListener("click",()=>{clearPreview();refreshImage();});
 $("go-first").addEventListener("click",()=>moveFrame(state.shot.scene.first));

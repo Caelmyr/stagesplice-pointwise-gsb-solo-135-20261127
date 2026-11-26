@@ -161,7 +161,25 @@ def _matte_alignment(a,b,dx,dy,width,height):
     return raw
 
 
+def _is_representative_plan(raw):
+    """The multi-crop representative workflow opts in explicitly."""
+    for key in ("copies", "crops", "sources", "assets", "images", "crop_sources",
+                "image_sources", "other_assets", "candidate_assets", "entries",
+                "regions", "original_regions"):
+        value = raw.get(key)
+        if isinstance(value, list) and value:
+            return True
+    if raw.get("plan") in ("fewest", "color", "minimum", "best_color", "sets"):
+        return True
+    if raw.get("representatives") not in (None, "", []):
+        return True
+    return bool(raw.get("multi") is True or raw.get("select_representatives") is True)
+
+
 def stencil_difference(context,raw):
+    if _is_representative_plan(raw):
+        from .representatives import plan_representatives
+        return plan_representatives(context, raw)
     first,area,image=_input(context,raw)
     second=context.asset(raw.get("other_asset"))
     shape=context.source(second)

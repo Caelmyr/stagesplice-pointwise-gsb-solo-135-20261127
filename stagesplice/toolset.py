@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import (color, cropwork, evidence, focus, framing, matte, motion, outputcheck,
-               printproof, registration, retakes, silhouette, slateproof, takes)
+               printproof, registration, representatives, retakes, silhouette, slateproof, takes)
 from .model import StudioError, document
 
 
@@ -176,6 +176,21 @@ CATALOG = [
 INDEX = {row.key:row for row in CATALOG}
 if len(INDEX) != len(CATALOG):
     raise RuntimeError("Tool keys must be unique")
+
+# The representative planner lives inside the existing "stencils" tool for the
+# UI; these headless keys give direct inspect access under neighboring names
+# without changing the visible tool catalogue.
+_REP_ENTRY = Entry(
+    "representatives", "Cutout", "Crop representative plans",
+    representatives.plan_representatives,
+    ("asset", "area", "copies", "regions", "threshold", "color_limit",
+     "source_limit", "minimum_coverage", "max_missing", "basis"),
+    "Compare translated crops by origin and choose fewest-source or color-preserving sets.",
+    "asset")
+for _alias in ("representatives", "stencil-reps", "stencil-representatives",
+               "crop-representatives", "crop-reps", "rep-sets", "crop-sets",
+               "matte-representatives", "translated-stencils", "representative-sets"):
+    INDEX.setdefault(_alias, _REP_ENTRY)
 
 
 def descriptors():

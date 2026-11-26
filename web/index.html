@@ -110,6 +110,21 @@
             <button id="delete-key" type="button" class="quiet">Remove key</button>
           </div>
         </form>
+        <div id="rep-swap" class="rep-swap">
+          <div class="section-heading"><h3>Representative swap</h3></div>
+          <p class="panel-note" id="rep-pending">Swap the source image for a short interval without changing keys or the motion path. Real gaps in the current exposure are kept.</p>
+          <label>Representative image<select id="rep-asset"></select></label>
+          <div class="form-pair">
+            <label>Origin X<input id="rep-ox" type="number" step="1" value="0"></label>
+            <label>Origin Y<input id="rep-oy" type="number" step="1" value="0"></label>
+            <label>First frame<input id="rep-start" type="number" step="1"></label>
+            <label>Last frame<input id="rep-end" type="number" step="1"></label>
+          </div>
+          <div class="actions">
+            <button id="rep-apply" type="button" class="primary">Check and apply to interval</button>
+          </div>
+          <div id="rep-spans" class="rep-spans"></div>
+        </div>
       </section>
       <section id="panel-take" class="panel hidden">
         <div class="panel-heading"><h2>Capture slates</h2><button id="new-take" class="quiet">New slate</button></div>

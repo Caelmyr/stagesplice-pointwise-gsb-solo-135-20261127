@@ -284,6 +284,50 @@ def cached_grid(width, height):
     return x, y
 
 
+def aligned_replacement_pose(pose, original_size, replacement_size, origin):
+    """Pose for a translated crop that lands exactly on the original path.
+
+    ``origin=(ox, oy)`` maps crop pixel ``r`` to original pixel ``r+origin``.
+    The stage affine of the original pose is preserved exactly.
+    """
+    width, height = original_size
+    rw, rh = replacement_size
+    linear, trans = project_affine(pose, width, height)
+    ox, oy = origin
+    target_trans = trans + linear @ np.array([ox, oy], dtype=np.float64)
+    center_r = np.array([(rw - 1) / 2, (rh - 1) / 2], dtype=np.float64)
+    replacement_origin = target_trans - center_r + linear @ center_r
+    return Pose(x=float(replacement_origin[0]), y=float(replacement_origin[1]),
+                angle=pose.angle, scale=pose.scale, opacity=pose.opacity, flip=pose.flip)
+
+
+def project_replacement(pose, original, replacement, origin, area, *, keep_gaps=True):
+    """Project a translated representative crop over the original footprint.
+
+    The pose path comes from the original placement. Coverage is the original
+    alpha when ``keep_gaps`` is set, so a replacement can never fill a real
+    photographed gap with pixels from another version. Color is sampled from
+    the representative crop; original color survives where the crop has no
+    evidence.
+    """
+    rgb_original, coverage_original = project(pose, original, area)
+    if replacement is None:
+        return rgb_original, coverage_original
+    rep_pose = aligned_replacement_pose(pose, (original.shape[1], original.shape[0]),
+                                        (replacement.shape[1], replacement.shape[0]), origin)
+    rgb_rep, coverage_rep = project(rep_pose, replacement, area)
+    if keep_gaps:
+        weight = np.clip(np.divide(coverage_rep, np.maximum(coverage_original, 1e-6),
+                                   out=np.zeros_like(coverage_rep),
+                                   where=coverage_original > 1e-6), 0, 1)[..., None]
+        rgb = rgb_rep * weight + rgb_original * (1 - weight)
+        return rgb, coverage_original
+    # Without gap preservation, take the representative footprint but never
+    # exceed the original coverage envelope.
+    coverage = np.minimum(coverage_original, coverage_rep)
+    return rgb_rep, coverage
+
+
 def shift_and_copy(array, dx, dy, *, order=1):
     if dx == dy == 0:
         return array.copy()

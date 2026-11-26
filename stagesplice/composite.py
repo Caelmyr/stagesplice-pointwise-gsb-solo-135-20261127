@@ -9,7 +9,7 @@ from PIL import Image
 
 from .model import Box, StudioError
 from .pixels import (CHANNEL, confine, flattened, inverse_point, merge_rgba, project,
-                     projected_extent, rgba_linear, support_bounds)
+                     project_replacement, projected_extent, rgba_linear, support_bounds)
 
 
 class TileCache:
@@ -51,9 +51,13 @@ class Placement:
     inbetween: str
     evidence: str
     held: bool
+    rep_asset: object = None
+    rep_origin: tuple = (0, 0)
+    rep_keep_gaps: bool = True
+    rep_span: object = None
 
     def describe(self):
-        return {
+        result = {
             "layer": self.layer.id,
             "name": self.layer.name,
             "asset": self.asset.key,
@@ -65,6 +69,12 @@ class Placement:
             "held": self.held,
             "pose": self.pose.to_dict(),
         }
+        if self.rep_asset is not None:
+            result["representative"] = self.rep_asset.key
+            result["representative_source"] = self.rep_asset.name
+            result["representative_origin"] = [self.rep_origin[0], self.rep_origin[1]]
+            result["representative_span"] = [self.rep_span.start, self.rep_span.end]
+        return result
 
 
 @dataclass(frozen=True)
@@ -120,7 +130,14 @@ class Composite:
         }
 
 
-def placement_at(layer, frame, available):
+def active_rep_span(spans, frame, asset_id):
+    for span in spans:
+        if span.covers(frame, asset_id):
+            return span
+    return None
+
+
+def placement_at(layer, frame, available, spans=()):
     keys = layer.keys
     previous = None
     for current in keys:
@@ -143,8 +160,19 @@ def placement_at(layer, frame, available):
             fraction = (frame - previous.frame) / (next_key.frame - previous.frame)
             pose = pose.blend(next_key.pose, fraction)
             inbetween = "linear"
-    return Placement(layer, asset, pose, previous.frame, inbetween, previous.evidence,
-                     frame != previous.frame and inbetween == "hold")
+    held = frame != previous.frame and inbetween == "hold"
+    rep_asset = None
+    rep_origin = (0, 0)
+    keep_gaps = True
+    active_span = active_rep_span(spans, frame, previous.asset)
+    if active_span is not None:
+        replacement = available.get(active_span.asset)
+        if replacement is not None:
+            rep_asset = replacement
+            rep_origin = active_span.origin
+            keep_gaps = active_span.preserve_gaps
+    return Placement(layer, asset, pose, previous.frame, inbetween, previous.evidence, held,
+                     rep_asset, rep_origin, keep_gaps, active_span if rep_asset is not None else None)
 
 
 class RenderContext:
@@ -171,7 +199,7 @@ class RenderContext:
                 continue
             if only and layer.id not in only:
                 continue
-            picked = placement_at(layer, frame, self.available)
+            picked = placement_at(layer, frame, self.available, self.scene.spans_for(layer.id))
             if picked is not None:
                 placements.append(picked)
         return tuple(placements)
@@ -180,10 +208,15 @@ class RenderContext:
         layer = self.scene.layer(layer_id)
         if not show_hidden and not layer.visible:
             return None
-        return placement_at(layer, frame, self.available)
+        return placement_at(layer, frame, self.available, self.scene.spans_for(layer.id))
 
     def layer_footprint(self, placement, area):
         source = self.source(placement.asset)
+        if placement.rep_asset is not None:
+            replacement = self.source(placement.rep_asset)
+            return project_replacement(placement.pose, source, replacement,
+                                       placement.rep_origin, area,
+                                       keep_gaps=placement.rep_keep_gaps)
         return project(placement.pose, source, area)
 
     def render(self, frame, area=None, *, inspect=False, only=(), without=()):
