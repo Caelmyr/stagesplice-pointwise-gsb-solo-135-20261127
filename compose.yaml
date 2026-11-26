@@ -1,0 +1,20 @@
+name: stagesplice138
+services:
+  bench:
+    build:
+      context: .
+      args:
+        INSTALL_BASE: ${STAGESPLICE_INSTALL_BASE:-python:3.11-slim}
+    image: solo138-stagesplice:local
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${STAGESPLICE_PORT:-19940}:8080"
+    volumes:
+      - studio-library:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+volumes:
+  studio-library:

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#192725">
+  <title>StageSplice • Paper animation studio</title>
+  <link rel="stylesheet" href="/ui/studio.css">
+  <script defer src="/ui/studio.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <a class="brand" href="/" aria-label="StageSplice home">
+      <span class="mark"><span></span></span><span>Stage<span class="brand-accent">Splice</span></span>
+    </a>
+    <nav aria-label="Workbench" class="tabs">
+      <button type="button" data-tab="stage" aria-current="page">Stage</button>
+      <button type="button" data-tab="take">Capture slates</button>
+      <button type="button" data-tab="inspect">Inspect</button>
+      <button type="button" data-tab="export">Export</button>
+    </nav>
+    <div class="header-controls">
+      <button class="quiet" id="restore">Import shot ZIP</button>
+      <button class="quiet" id="demo">Open sample shot</button>
+      <button class="primary" id="new-shot">New shot</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="side">
+      <div class="side-scroll">
+        <section aria-labelledby="library-title">
+          <div class="section-heading"><h2 id="library-title">Shots</h2><button id="refresh" class="icon" aria-label="Refresh shots">↻</button></div>
+          <div id="shots" class="shot-list"></div>
+        </section>
+        <section aria-labelledby="layers-title" id="layer-section">
+          <div class="section-heading"><h2 id="layers-title">Layer stack</h2><button id="add-layer" class="icon" aria-label="Add layer">＋</button></div>
+          <div id="layers" class="layer-list"></div>
+        </section>
+        <section aria-labelledby="sources-title" id="source-section">
+          <div class="section-heading"><h2 id="sources-title">Source images</h2><button id="upload" class="icon" aria-label="Import source image">＋</button></div>
+          <div id="assets" class="assets"></div>
+        </section>
+      </div>
+      <div class="connection"><span class="status-dot"></span><span>Local studio</span></div>
+    </aside>
+
+    <section class="center" aria-label="Stage and timeline">
+      <div class="stage-toolbar">
+        <div class="scene-title"><h1 id="shot-title">Paper animation studio</h1><p id="shot-detail">Load the sample or start with your own captures.</p></div>
+        <div class="stage-switch">
+          <button id="clear-preview" class="quiet hidden">Return to stage</button>
+          <label id="viewport-field">View
+            <select id="viewport-mode"><option value="stage">Composite</option><option value="layer">Selected layer</option><option value="source">Original source</option></select>
+          </label>
+        </div>
+      </div>
+
+      <div id="stage" class="stage">
+        <div class="viewport" id="viewport">
+          <div id="stage-empty" class="empty-stage">
+            <div class="stage-symbol" aria-hidden="true"><i></i><i></i><i></i></div>
+            <h2>Build the shot in layers.</h2>
+            <p>Place your paper cutouts, check what remains visible and plan the next capture.</p>
+            <button id="start-demo" class="primary">Open sample shot <span aria-hidden="true">↗</span></button>
+          </div>
+          <div id="image-plane" class="image-plane hidden">
+            <img id="stage-image" alt="Current stage frame" draggable="false">
+            <div id="witness-area" class="witness-area hidden" aria-hidden="true"></div>
+            <div id="witness-point" class="witness-point hidden" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="stage-footer"><span id="preview-name">Stage preview</span><span id="stage-coordinate">Local image space</span></div>
+      </div>
+
+      <section aria-label="Timeline" class="timeline">
+        <div class="timeline-toolbar">
+          <div class="transport">
+            <button id="go-first" class="icon" aria-label="First frame">❚‹</button>
+            <button id="go-prev" class="icon" aria-label="Previous frame">‹</button>
+            <button id="play" class="play" aria-label="Play timeline">▶</button>
+            <button id="go-next" class="icon" aria-label="Next frame">›</button>
+          </div>
+          <div id="frame-count">Frame —</div>
+          <button id="show-keynotes" class="quiet">Retake notes</button>
+        </div>
+        <div id="frame-strip" class="frame-strip"></div>
+      </section>
+    </section>
+
+    <aside class="workpanel" aria-label="Current operation">
+      <section id="panel-stage" class="panel">
+        <div class="panel-heading"><h2>Frame placement</h2><button id="scene-settings" class="quiet">Shot settings</button></div>
+        <p class="panel-note" id="placement-message">Choose a layer and an imported image.</p>
+        <form id="placement">
+          <label>Source image<select id="placement-asset"></select></label>
+          <div class="form-pair">
+            <label>X position<input id="pose-x" type="number" step=".1" value="0"></label>
+            <label>Y position<input id="pose-y" type="number" step=".1" value="0"></label>
+            <label>Rotation °<input id="pose-angle" type="number" step=".1" value="0"></label>
+            <label>Scale<input id="pose-scale" type="number" step=".01" value="1"></label>
+            <label>Opacity<input id="pose-opacity" type="number" step=".01" value="1"></label>
+            <label>After this key<select id="pose-interpolation"><option value="hold">Hold</option><option value="linear">Linear position</option></select></label>
+          </div>
+          <label class="check"><input id="pose-flip" type="checkbox"> Mirror image</label>
+          <label>Source evidence<select id="placement-kind"><option value="original">Original</option><option value="reference">Reference only</option></select></label>
+          <label>Key note<input id="key-note" maxlength="240"></label>
+          <div class="actions">
+            <button id="save-key" type="submit" class="primary">Save placement</button>
+            <button id="delete-key" type="button" class="quiet">Remove key</button>
+          </div>
+        </form>
+      </section>
+      <section id="panel-take" class="panel hidden">
+        <div class="panel-heading"><h2>Capture slates</h2><button id="new-take" class="quiet">New slate</button></div>
+        <div id="takes"></div>
+      </section>
+      <section id="panel-inspect" class="panel hidden">
+        <div class="panel-heading"><h2>Inspector</h2><button id="preset" class="quiet">Sample values</button></div>
+        <label for="tool">Tool</label>
+        <select id="tool"></select>
+        <p id="tool-detail" class="panel-note"></p>
+        <form id="tool-form">
+          <div id="tool-fields"></div>
+          <div class="actions"><button id="measure" class="primary" type="submit">Run inspection</button><button id="derive" type="button" class="quiet hidden">Save working copy</button><button id="tool-download" type="button" class="quiet hidden">Download PDF</button></div>
+        </form>
+        <div id="tool-results"></div>
+      </section>
+      <section id="panel-export" class="panel hidden">
+        <div class="panel-heading"><h2>Export shot</h2></div>
+        <form id="download-form">
+          <label>Format<select id="download-kind">
+            <option value="frame">Current frame PNG</option>
+            <option value="frames">PNG sequence ZIP</option>
+            <option value="animation">Motion preview GIF</option>
+            <option value="contact">Contact sheet PDF</option>
+            <option value="source">Original source bundle</option>
+            <option value="retake-csv">Retake board CSV</option>
+            <option value="cue-csv">Layer timing CSV</option>
+          </select></label>
+          <div class="form-pair"><label>First frame<input id="download-first" type="number"></label><label>Last frame<input id="download-last" type="number"></label></div>
+          <label class="check"><input id="download-background" type="checkbox"> Flatten against studio backdrop</label>
+          <label class="check"><input id="download-contact-png" type="checkbox"> Single-page contact sheet PNG</label>
+          <label class="check"><input id="download-all-sources" type="checkbox"> Include unused source images</label>
+          <button type="submit" class="primary">Download</button>
+        </form>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="dialog"><form id="dialog-form"><div class="panel-heading"><h2 id="dialog-title"></h2><button id="dialog-close" type="button" class="icon" aria-label="Close dialog">×</button></div><div id="dialog-body"></div><div class="actions"><button type="submit" class="primary" id="dialog-submit">Save</button></div></form></dialog>
+  <div id="notice" class="notice hidden" role="status"></div>
+</body>
+</html>
