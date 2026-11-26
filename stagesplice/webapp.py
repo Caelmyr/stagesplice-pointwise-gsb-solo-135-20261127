@@ -12,13 +12,31 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from . import archive, demo, takes
 from .composite import RenderContext, TileCache
 from .exports import DOWNLOADS, usable_name
-from .model import Box, Conflict, Missing, StudioError, choice, document, label, whole
+from .model import Box, Conflict, Missing, StudioError, choice, document, inclusive_span, label, whole
 from .pixels import MAX_UPLOAD, down_fitted, pixel_bytes
 from .store import CLIP_KINDS, Studio
 from .toolset import asset_transform, descriptors, run_tool
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Compatible names a scripted client or older bookmark might POST.
+TOOL_ALIASES = {
+    "holds-plan": "hold-plan",
+    "holds_plan": "hold-plan",
+    "hold_plans": "hold-plan",
+    "exposure-plan": "hold-plan",
+    "exposure_plan": "hold-plan",
+    "exposure-holds": "holds",
+    "exposure_holds": "holds",
+    "plan-holds": "hold-plan",
+    "plan_holds": "hold-plan",
+    "hold_planner": "hold-plan",
+    "holdplanner": "hold-plan",
+    "holdplan": "hold-plan",
+    "compare-holds": "hold-plan",
+    "compare_holds": "hold-plan",
+}
 
 
 def _rounded(result):
@@ -213,7 +231,29 @@ def create_app(directory=None):
     @app.post("/api/shots/<shot_id>/inspect/<key>")
     def inspect(shot_id,key):
         state=context(shot_id)
+        key=TOOL_ALIASES.get(key,key)
         return jsonify(_rounded(run_tool(state,key,_input())))
+
+    @app.post("/api/shots/<shot_id>/hold-plan")
+    @app.post("/api/shots/<shot_id>/holds/plan")
+    def hold_plan(shot_id):
+        from .holds import hold_plan_tool
+        state=context(shot_id)
+        return jsonify(hold_plan_tool(state,_input()))
+
+    @app.post("/api/shots/<shot_id>/gif-timing")
+    def gif_timing_preview(shot_id):
+        from .holds import schedule_from_raw
+        state=context(shot_id)
+        raw=_input(required=False)
+        start,last=inclusive_span(raw.get("span"),state.scene.first,state.scene.last)
+        frames=list(range(start,last+1))
+        from .exports import _frame_duration
+        default_ms=_frame_duration(state.scene.fps,len(frames))
+        report=schedule_from_raw(raw,frames,fps=state.scene.fps,
+                                 default_durations_ms=default_ms,raise_on_error=True)
+        report["frames"]=frames
+        return jsonify(report)
 
     @app.post("/api/shots/<shot_id>/working-copy/<key>")
     def work_copy(shot_id,key):

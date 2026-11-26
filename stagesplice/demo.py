@@ -133,6 +133,16 @@ def presets(shot,assets):
         "pivot":{"span":[1,18],"frame":5,"pivot":[.5,.5],"layer":"bird"},
         "rotation":{"span":[1,18],"layer":"bird"},
         "holds":{"span":[1,18],"layer":"bird"},
+        "hold-plan":{
+            "span":[1,18],
+            "segments":[
+                {"layer":"bird","start":3,"end":9,"seconds":1.0},
+                {"layer":"reeds","start":7,"end":14,"seconds":1.4},
+            ],
+            "beats":[{"frame":5,"seconds":0.5},{"frame":10,"seconds":1.2}],
+            "total_seconds":2.6,"minimum_seconds":0.05,
+            "beat_tolerance_seconds":0.02,"total_tolerance_seconds":0.02,
+        },
         "containment":{"span":[2,12],"area":stage,"layer":"bird","margin":36},
         "anchors":{"span":[1,18],"frame":5,"layer":"bird","first_anchor":[4450,6000],"second_anchor":[6930,5020]},
         "pair-match":{"frame":3,"other":8,"layer":"sky","area":stage,

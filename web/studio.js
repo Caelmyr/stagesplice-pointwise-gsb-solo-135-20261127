@@ -9,7 +9,8 @@ const node = (tag, value="", className="") => {
 };
 const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], frame:null,
   layer:null, asset:null, tab:"stage", tool:"slate-join", imagePreview:null, pointer:null,
-  playing:null, dialogAction:null, notice:null};
+  playing:null, dialogAction:null, notice:null,
+  holdDraft:null, holdResult:null, holdChoice:"keep", holdPlan:null};
 
 function notify(message, error=false) {
   const bar = $("notice");
@@ -138,11 +139,13 @@ function renderTimeline(scroll=false) {
   const view=$("frame-strip"); view.replaceChildren();
   const s=state.shot?.scene;
   if (!s) { $("frame-count").textContent="Frame —"; return; }
+  const marked=parseFrameText($("gif-inspect-frames")?.value);
   for (let frame=s.first; frame<=s.last; frame++) {
     const key=currentLayer()?.keys.find(item=>item.frame===frame);
     const control=button("",()=>moveFrame(frame),
-      "frame-button"+(key?" key":"")+(key?.evidence==="reference"?" reference":"")+(state.frame===frame?" selected":""),
-      `Frame ${frame}`);
+      "frame-button"+(key?" key":"")+(key?.evidence==="reference"?" reference":"")+(state.frame===frame?" selected":"")+(marked.includes(frame)?" inspect-mark":""),
+      `Frame ${frame}${marked.includes(frame)?" marked for inspection":""}`);
+    if (marked.includes(frame)) control.setAttribute("data-inspect","1");
     control.append(node("span"),node("span",String(frame)));
     control.setAttribute("aria-pressed",String(frame===state.frame));
     view.append(control);
@@ -198,12 +201,14 @@ function renderScene() {
   for (const id of ["scene-settings","upload","add-layer","show-keynotes","new-take","measure","download-kind","go-first","go-prev","go-next","play"]) $(id).disabled=!scene;
   $("download-first").value=scene?.first ?? "";
   $("download-last").value=scene?.last ?? "";
+  gifOptionsVisible(); syncGifPlanStatus();
   renderShots();renderLayers();renderAssets();renderTimeline();renderPlacement();renderTakes();renderToolFields();
   refreshImage();
 }
 function absorb(result,initial=false) {
   state.shot=result.shot; state.assets=result.assets;
   if (result.presets !== undefined) state.presets=result.presets;
+  if (initial) { state.holdDraft=null; state.holdResult=null; state.holdPlan=null; state.holdChoice="keep"; }
   const scene=state.shot.scene;
   if (initial || !scene.layers.some(layer=>layer.id===state.layer)) {
     state.layer=scene.layers.find(layer=>layer.role==="performer")?.id || scene.layers.at(-1)?.id || null;
@@ -485,6 +490,14 @@ function renderToolFields(vals={}) {
   const defaults={frame:state.frame,other:state.frame===state.shot.scene.first?state.shot.scene.last:state.shot.scene.first};
   if (tool.crop_basis==="asset") defaults.asset=state.asset;
   const actual={...defaults,...vals};
+  if (tool.key==="hold-plan") {
+    $("measure").classList.remove("hidden");
+    $("measure").textContent="Compare plans";
+    mountHoldPlanner(root, vals);
+    return;
+  }
+  $("measure").classList.remove("hidden");
+  $("measure").textContent="Run inspection";
   for (const field of tool.fields) {
     let value=actual[field];
     const names=field==="area"||field==="other_area"?["X","Y","Width","Height"]:field==="span"?["First","Last"]:pointFields.has(field)?["X","Y"]:null;
@@ -507,6 +520,7 @@ function renderToolFields(vals={}) {
     const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":"number";
     root.append(inputField(titleFor(field),`tool-${field}`,{type,step:"any",value:value??(coloredFields.get(field)??(["protect_edge","smooth"].includes(field)?true:""))}));
   }
+  if (tool.key==="holds") mountHoldPlanner(root, vals);
 }
 function collectTool() {
   const tool=toolByKey();const values={};
@@ -521,6 +535,7 @@ function collectTool() {
       continue;
     }
     const control=$(`tool-${field}`);
+    if (!control) continue;
     if (control.type==="checkbox") values[field]=control.checked;
     else if (control.value === "") continue;
     else if (jsonFields.has(field)) {
@@ -572,6 +587,277 @@ function showResult(result, title) {
     state.imagePreview={data:result.preview,title,width:result.original_dimensions[0],height:result.original_dimensions[1]};
     refreshImage();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Exposure-hold planner (segment totals, beats, two optimization plans)
+// ---------------------------------------------------------------------------
+
+function parseFrameText(text) {
+  return String(text ?? "").split(/[\s,;]+/)
+    .map(part=>part.trim()===""?NaN:Number(part))
+    .filter(n=>Number.isInteger(n) && n>=1);
+}
+function holdNum(value) {
+  if (value==="" || value===null || value===undefined) return undefined;
+  const n=Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+function defaultHoldDraft() {
+  const s=state.shot.scene;
+  const perf=s.layers.find(l=>l.role==="performer") || s.layers[0];
+  const other=s.layers.find(l=>l.id!==perf?.id && l.role!=="set") || s.layers[1] || perf;
+  const natural=(a,b)=>Math.round((b-a+1)/s.fps*100)/100;
+  const a0=s.first, a1=Math.min(s.first+6,s.last);
+  const b0=Math.min(s.first+4,s.last), b1=Math.min(s.first+10,s.last);
+  return {
+    segments:[
+      {layer:perf?.id||"",start:a0,end:a1,seconds:natural(a0,a1)},
+      {layer:other?.id||"",start:b0,end:b1,seconds:natural(b0,b1)},
+    ],
+    beats:[],
+    minimum_seconds:0.05, total_seconds:Math.round((s.last-s.first+1)/s.fps*100)/100,
+    beat_tolerance_seconds:0.02, total_tolerance_seconds:0.02,
+  };
+}
+function ensureHoldDraft(vals={}) {
+  if (state.holdDraft) return state.holdDraft;
+  const preset=state.presets["hold-plan"] || {};
+  const source=(vals && (vals.segments || vals.beats)) ? vals
+    : (preset.segments || preset.beats || preset.total_seconds!==undefined) ? preset : {};
+  if (source.segments || source.beats || source.total_seconds!==undefined) {
+    state.holdDraft={
+      segments:(source.segments||[]).map(row=>({layer:row.layer||"",start:row.start??"",end:row.end??"",seconds:row.seconds??row.total_seconds??""})),
+      beats:(source.beats||[]).map(row=>({frame:row.frame??"",seconds:row.seconds??row.time??""})),
+      minimum_seconds:source.minimum_seconds??0.05,
+      total_seconds:source.total_seconds??"",
+      beat_tolerance_seconds:source.beat_tolerance_seconds??0.02,
+      total_tolerance_seconds:source.total_tolerance_seconds??0.02,
+    };
+  } else state.holdDraft=defaultHoldDraft();
+  return state.holdDraft;
+}
+function hpNumber(labelText, key, value, step=".01") {
+  const label=node("label",labelText);
+  const input=node("input"); input.type="number"; input.step=step; input.value=value??"";
+  input.addEventListener("input",()=>{ state.holdDraft[key]=input.value; });
+  label.append(input); return label;
+}
+function mountHoldPlanner(root, vals={}) {
+  ensureHoldDraft(vals);
+  const draft=state.holdDraft;
+  const box=node("fieldset","","hold-planner");
+  box.append(node("legend","Hold timing planner · 停长规划"));
+  box.append(simple("panel-note",
+    "Fill each action segment's first/last frame and wanted total dwell. Overlapping segments share one actual duration per frame. Compare the two plans, then choose one for the Motion preview GIF."));
+
+  const segWrap=node("div","","hp-rows");
+  draft.segments.forEach((seg,index)=>segWrap.append(holdSegmentRow(seg,index,()=>{draft.segments.splice(index,1);mountHoldPlanner(root);})));
+  const addSeg=button("＋ Add action segment",()=>{
+    draft.segments.push({layer:state.layer||state.shot.scene.layers[0]?.id||"",
+      start:state.shot.scene.first,end:state.frame,seconds:""});
+    mountHoldPlanner(root);
+  },"quiet hp-add");
+  box.append(segWrap,addSeg);
+
+  const beatWrap=node("div","","hp-rows hp-beats");
+  const beatHead=node("div","","hp-row hp-head");
+  ["Beat frame","Time s",""].forEach(t=>beatHead.append(node("span",t)));
+  beatWrap.append(beatHead);
+  draft.beats.forEach((beat,index)=>beatWrap.append(holdBeatRow(beat,index,()=>{draft.beats.splice(index,1);mountHoldPlanner(root);})));
+  const beatActions=node("div","","hp-inline-actions");
+  beatActions.append(button("＋ Add beat point",()=>{
+    draft.beats.push({frame:state.frame,seconds:""});mountHoldPlanner(root);
+  },"quiet hp-add"));
+  box.append(beatWrap,beatActions);
+
+  const grid=node("div","","form-pair hp-grid");
+  grid.append(hpNumber("Min frame hold s","minimum_seconds",draft.minimum_seconds,".01"),
+              hpNumber("Whole passage s","total_seconds",draft.total_seconds,".01"),
+              hpNumber("Beat tolerance s","beat_tolerance_seconds",draft.beat_tolerance_seconds,".01"),
+              hpNumber("Total tolerance s","total_tolerance_seconds",draft.total_tolerance_seconds,".01"));
+  box.append(grid);
+
+  const actions=node("div","","actions");
+  const compare=button("Compare two plans",compareHoldPlan,"primary","Compare minimal-change and smoothest hold plans");
+  compare.id="hp-compare";
+  actions.append(compare);
+  box.append(actions);
+  box.append(node("div","","hp-message"));
+  const results=node("div","","hp-results");
+  if (state.holdResult) renderHoldResultsInto(results);
+  box.append(results);
+  root.append(box);
+}
+function holdSegmentRow(seg, index, onRemove) {
+  const card=node("div","","hp-segment");
+  const top=node("div","","hp-segment-top");
+  const select=node("select");
+  select.append(option("","Layer…",!seg.layer));
+  state.shot.scene.layers.forEach(l=>select.append(option(l.id,l.name,seg.layer===l.id)));
+  select.setAttribute("aria-label",`Segment ${index+1} layer`);
+  select.addEventListener("change",()=>{seg.layer=select.value;});
+  const del=button("×",onRemove,"icon hp-remove",`Remove segment ${index+1}`);
+  top.append(select,del);
+  const fields=node("div","","hp-segment-fields");
+  const mini=(caption,key,value,step)=>{
+    const label=node("label",caption);
+    const input=node("input"); input.type="number"; input.step=step||"1"; input.value=value??"";
+    input.setAttribute("aria-label",`Segment ${index+1} ${caption.toLowerCase()}`);
+    input.addEventListener("input",()=>{seg[key]=input.value;});
+    label.append(input); return label;
+  };
+  fields.append(mini("First",  "start",   seg.start),
+                mini("Last",   "end",     seg.end),
+                mini("Total s","seconds", seg.seconds, ".01"));
+  card.append(top,fields);
+  return card;
+}
+function holdBeatRow(beat, index, onRemove) {
+  const row=node("div","","hp-row hp-beat-row");
+  const frame=node("input"); frame.type="number"; frame.value=beat.frame??""; frame.setAttribute("aria-label",`Beat ${index+1} frame`);
+  frame.addEventListener("input",()=>{beat.frame=frame.value;});
+  const time=node("input"); time.type="number"; time.step=".01"; time.value=beat.seconds??""; time.setAttribute("aria-label",`Beat ${index+1} time seconds`);
+  time.addEventListener("input",()=>{beat.seconds=time.value;});
+  const del=button("×",onRemove,"icon hp-remove",`Remove beat ${index+1}`);
+  row.append(frame,time,del);
+  return row;
+}
+function holdConstraintsPayload() {
+  const d=state.holdDraft || {};
+  const segments=(d.segments||[])
+    .filter(s=>holdNum(s.start)!==undefined && holdNum(s.end)!==undefined)
+    .map(s=>{
+      const row={layer:s.layer||undefined,start:Number(s.start),end:Number(s.end)};
+      const seconds=holdNum(s.seconds); if (seconds!==undefined) row.seconds=seconds;
+      return row;
+    });
+  const beats=(d.beats||[])
+    .filter(b=>holdNum(b.frame)!==undefined && holdNum(b.seconds)!==undefined)
+    .map(b=>({frame:Number(b.frame),seconds:Number(b.seconds)}));
+  const payload={segments,beats,objective:"both"};
+  for (const [key,field] of [["minimum_seconds","minimum_seconds"],["total_seconds","total_seconds"],
+      ["beat_tolerance_seconds","beat_tolerance_seconds"],["total_tolerance_seconds","total_tolerance_seconds"]]) {
+    const value=holdNum(d[field]); if (value!==undefined) payload[key]=value;
+  }
+  return payload;
+}
+async function compareHoldPlan() {
+  const message=document.querySelector(".hp-message");
+  const results=document.querySelector(".hp-results");
+  try {
+    const payload=holdConstraintsPayload();
+    const reply=await json(endpoint("/inspect/hold-plan"),{method:"POST",data:payload});
+    state.holdResult=reply; state.holdChoice=reply.selected || "keep";
+    state.holdPlan={choice:state.holdChoice,frames:reply.frames,
+      durations_ms:reply.plans[state.holdChoice].durations_ms,
+      durations_cs:reply.plans[state.holdChoice].durations_cs,
+      constraints:payload};
+    if (message) { message.className="hp-message ok"; message.textContent="Two feasible plans compared."; }
+    if (results) renderHoldResultsInto(results);
+    syncGifPlanStatus();
+    const use=$("gif-use-plan"); if (use) use.checked=true;
+    notify("Hold plans compared — choose one to feed Motion preview GIF.");
+  } catch (error) {
+    state.holdResult=null; state.holdPlan=null; syncGifPlanStatus();
+    if (message) { message.className="hp-message error"; message.textContent=error.message; }
+    if (results) results.replaceChildren();
+    notify(error.message,true);
+  }
+}
+function renderHoldResultsInto(root) {
+  const result=state.holdResult; if (!result) return;
+  root.replaceChildren();
+  const cards=node("div","","hp-plans");
+  const descriptions={keep:["Minimal changes","尽量少改已有停长"],smooth:["Smoothest neighbours","相邻格停长变化总和最小"]};
+  for (const key of ["keep","smooth"]) {
+    const plan=result.plans[key]; if (!plan) continue;
+    const chosen=state.holdChoice===key;
+    const card=node("div","","hp-plan"+(chosen?" chosen":""));
+    card.append(node("h3",descriptions[key][0]));
+    card.append(simple("hp-sub",descriptions[key][1]));
+    const metrics=node("div","","hp-metrics");
+    metrics.append(metric("Changed total",`${(plan.change_ms/1000).toFixed(2)} s`));
+    metrics.append(metric("Adjacent variation",`${(plan.variation_ms/1000).toFixed(2)} s`));
+    metrics.append(metric("Biggest step",`${plan.max_step_ms} ms`));
+    card.append(metrics);
+    const pick=button(chosen?"✓ Chosen plan":"Choose this plan",()=>chooseHoldPlan(key),
+      chosen?"primary":"quiet",`Choose the ${descriptions[key][0]} plan`);
+    card.append(pick);
+    cards.append(card);
+  }
+  root.append(cards);
+
+  const gif=result.gif;
+  if (gif) {
+    const note=simple("panel-note", gif.feasible
+      ? `GIF centisecond schedule: ${gif.total_cs} cs = ${gif.total_seconds} s total; residual placed on unlocked frames only.`
+      : `GIF schedule blocked: ${gif.blocked?.message || "see constraints"}`);
+    if (!gif.feasible) note.classList.add("error-text");
+    root.append(note);
+  }
+  const tableWrap=node("div","","inspector-table hp-table");
+  const table=node("table"), thead=node("thead"), trh=node("tr");
+  ["Frame","Hold s","ms","GIF cs","Δ ms","Onset s","Inspect","Lock"].forEach(h=>trh.append(node("th",h)));
+  thead.append(trh); table.append(thead);
+  const tbody=node("tbody");
+  const plan=result.plans[state.holdChoice];
+  plan.rows.forEach(row=>{
+    const tr=node("tr");
+    [row.frame,row.seconds,row.ms,row.cs,row.adjacent_delta_ms,row.onset_seconds]
+      .forEach(v=>tr.append(node("td",String(v))));
+    const inspectTd=node("td"); inspectTd.append(frameToggle("gif-inspect-frames",row.frame,"Mark frame for frame-by-frame inspection"));
+    const lockTd=node("td"); lockTd.append(frameToggle("gif-locked-frames",row.frame,"Lock this GIF duration against residual changes"));
+    tr.append(inspectTd,lockTd);
+    tbody.append(tr);
+  });
+  table.append(tbody); tableWrap.append(table); root.append(tableWrap);
+}
+function frameToggle(inputId, frame, label) {
+  const box=node("input"); box.type="checkbox"; box.setAttribute("aria-label",`${label} ${frame}`);
+  const input=$(inputId);
+  const current=input ? parseFrameText(input.value) : [];
+  box.checked=current.includes(frame);
+  box.addEventListener("change",()=>{
+    let frames=input ? parseFrameText(input.value) : [];
+    frames=box.checked ? [...new Set([...frames,frame])] : frames.filter(f=>f!==frame);
+    if (input) { input.value=frames.join(", "); input.dispatchEvent(new Event("input",{bubbles:true})); }
+  });
+  return box;
+}
+function metric(label,value) {
+  const item=node("div","","metric");
+  item.append(node("span",label),node("strong",value)); return item;
+}
+function chooseHoldPlan(key) {
+  if (!state.holdResult?.plans?.[key]) return;
+  state.holdChoice=key;
+  const plan=state.holdResult.plans[key];
+  state.holdPlan={choice:key,frames:state.holdResult.frames,
+    durations_ms:plan.durations_ms,durations_cs:plan.durations_cs,
+    constraints:state.holdPlan?.constraints || holdConstraintsPayload()};
+  document.querySelectorAll(".hp-results").forEach(root=>renderHoldResultsInto(root));
+  syncGifPlanStatus();
+  const use=$("gif-use-plan"); if (use) use.checked=true;
+  notify(`Chose the ${key==="keep"?"minimal-change":"smoothest"} hold plan.`);
+}
+function syncGifPlanStatus() {
+  const status=$("gif-plan-status"), check=$("gif-use-plan");
+  if (!status) return;
+  if (state.holdPlan) {
+    const p=state.holdResult?.plans?.[state.holdPlan.choice];
+    status.textContent=`Using ${state.holdPlan.choice==="keep"?"minimal-change":"smoothest"} plan · `+
+      `${state.holdPlan.frames.length} frames · variation ${p?(p.variation_ms/1000).toFixed(2):"?"} s.`;
+    status.classList.remove("error-text");
+    if (check) check.disabled=false;
+  } else {
+    status.textContent="No hold plan chosen yet — GIF will use the frame-rate durations.";
+    if (check) { check.checked=false; check.disabled=true; }
+  }
+}
+function gifOptionsVisible() {
+  const box=$("gif-options");
+  if (box) box.hidden=$("download-kind").value!=="animation";
 }
 function cropPoint(event) {
   if (state.imagePreview || !state.shot) return null;
@@ -638,9 +924,13 @@ $("play").addEventListener("click",()=>{
     Math.max(125,1000/state.shot.scene.fps));
 });
 $("tool").addEventListener("change",()=>chooseTool($("tool").value));
-$("preset").addEventListener("click",()=>renderToolFields(state.presets[state.tool]||{}));
+$("preset").addEventListener("click",()=>{
+  if (state.tool==="holds" || state.tool==="hold-plan") state.holdDraft=null;
+  renderToolFields(state.presets[state.tool]||{});
+});
 $("tool-form").addEventListener("submit",run(async event=>{
   event.preventDefault();const tool=toolByKey();
+  if (tool.key==="hold-plan") { await compareHoldPlan(); return; }
   const reply=await json(endpoint(`/inspect/${tool.key}`),{method:"POST",data:collectTool()});
   if(state.tool===tool.key)showResult(reply,tool.title);
 }));
@@ -673,8 +963,32 @@ $("download-form").addEventListener("submit",run(async event=>{
   if (kind==="contact") data.style=$("download-contact-png").checked?"png":"pdf";
   if (kind==="frame" || kind==="frames") data.style=$("download-background").checked?"studio":"alpha";
   if (kind==="source") data.all_sources=$("download-all-sources").checked;
+  if (kind==="animation") {
+    const inspectText=$("gif-inspect-frames")?.value || "";
+    const lockedText=$("gif-locked-frames")?.value || "";
+    if (inspectText.trim()) data.inspect_frames=parseFrameText(inspectText);
+    if (lockedText.trim()) data.locked_frames=parseFrameText(lockedText);
+    const inspectHold=holdNum($("gif-inspect-hold")?.value);
+    if (inspectHold!==undefined) data.inspect_seconds=inspectHold;
+    const minHold=holdNum($("gif-min")?.value);
+    if (minHold!==undefined) data.minimum_seconds=minHold;
+    if ($("gif-use-plan")?.checked && state.holdPlan) {
+      const c=state.holdPlan.constraints || {};
+      Object.assign(data,{
+        durations_ms:state.holdPlan.durations_ms,
+        beats:c.beats, total_seconds:c.total_seconds,
+        beat_tolerance_seconds:c.beat_tolerance_seconds,
+        total_tolerance_seconds:c.total_tolerance_seconds,
+        minimum_seconds:minHold!==undefined?minHold:c.minimum_seconds,
+      });
+      data.selected_plan=state.holdPlan.choice;
+    }
+  }
   await captureDownload(kind,data);
 }));
+$("download-kind").addEventListener("change",gifOptionsVisible);
+$("gif-inspect-frames").addEventListener("input",()=>renderTimeline());
+$("gif-locked-frames").addEventListener("input",()=>{ /* parsed at export */ });
 $("image-plane").addEventListener("pointerdown",event=>{
   if(state.tab!=="inspect")return;
   const start=cropPoint(event);if(!start)return;

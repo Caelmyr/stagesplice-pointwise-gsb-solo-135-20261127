@@ -139,6 +139,17 @@
             <option value="cue-csv">Layer timing CSV</option>
           </select></label>
           <div class="form-pair"><label>First frame<input id="download-first" type="number"></label><label>Last frame<input id="download-last" type="number"></label></div>
+          <div id="gif-options" class="gif-options" hidden>
+            <p class="panel-note">GIF stores delays in centiseconds (10 ms units). Marked inspection frames are always written as separate frames, even when two neighbours look identical.</p>
+            <label>Inspection frames to keep separately<input id="gif-inspect-frames" type="text" inputmode="numeric" placeholder="e.g. 5, 9, 10"></label>
+            <div class="form-pair">
+              <label>Inspection hold s (optional)<input id="gif-inspect-hold" type="number" step=".05" min="0" placeholder=".5"></label>
+              <label>Minimum frame hold s<input id="gif-min" type="number" step=".01" min="0" placeholder=".02"></label>
+            </div>
+            <label>Locked frames (rounding residual never moves these)<input id="gif-locked-frames" type="text" inputmode="numeric" placeholder="e.g. 5, 10"></label>
+            <label class="check"><input id="gif-use-plan" type="checkbox" checked> Use the chosen Exposure holds plan and its beat / total limits</label>
+            <p id="gif-plan-status" class="panel-note">No hold plan chosen yet.</p>
+          </div>
           <label class="check"><input id="download-background" type="checkbox"> Flatten against studio backdrop</label>
           <label class="check"><input id="download-contact-png" type="checkbox"> Single-page contact sheet PNG</label>
           <label class="check"><input id="download-all-sources" type="checkbox"> Include unused source images</label>

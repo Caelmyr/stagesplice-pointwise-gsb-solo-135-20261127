@@ -10,6 +10,19 @@ from .evidence import count_mask, rational
 from .model import Box, StudioError, inclusive_span, number, point, whole
 from .pixels import pose_point, support_bounds
 
+# Re-exported so callers can find the hold planner next to exposure_runs.
+from .holds import (  # noqa: F401
+    HoldInfeasible,
+    build_hold_plan as plan_holds,
+    hold_plan_tool,
+    schedule_gif,
+    schedule_from_raw,
+)
+
+# Domain-language aliases.
+hold_plan = hold_plan_tool
+plan_exposure_holds = plan_holds
+
 
 def _layer(context, raw):
     layer_id = raw.get("layer")

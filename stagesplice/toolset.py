@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import (color, cropwork, evidence, focus, framing, matte, motion, outputcheck,
+from . import (color, cropwork, evidence, focus, holds, framing, matte, motion, outputcheck,
                printproof, registration, retakes, silhouette, slateproof, takes)
 from .model import StudioError, document
 
@@ -72,8 +72,11 @@ CATALOG = [
             "Trace a source pivot through the stage, with evidence breaks and distance."),
     declare("rotation","Motion","Position and rotation steps",motion.rotation_steps,
             "span layer angle_limit position_limit","Find jumps between consecutive placed images."),
-    declare("holds","Motion","Exposure holds",motion.exposure_runs,"span layer",
-            "See consecutive frames that share a pasted exposure and position."),
+    declare("holds","Motion","Exposure holds",holds.inspect_holds,"span layer",
+            "See consecutive frames that share a pasted exposure and position, then plan segment totals, beat points and GIF holds."),
+    declare("hold-plan","Motion","Hold timing planner",holds.hold_plan_tool,
+            "span objective minimum_seconds total_seconds beat_tolerance_seconds total_tolerance_seconds inspect_frames locked_frames",
+            "Compare minimal-change and smoothest per-frame hold plans for action segments on two layers, with shared durations and beat constraints."),
     declare("containment","Motion","Visible containment",motion.track_containment,
             "span area layer threshold margin","Find what is actually visible outside or close to a crop."),
     declare("anchors","Motion","Two puppet anchors",motion.paired_anchors,"span frame area layer first_anchor second_anchor",

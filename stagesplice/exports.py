@@ -12,6 +12,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .archive import select_slates
+from .gifwrite import write_gif
+from .holds import HoldInfeasible, schedule_from_raw
 from .printproof import print_download
 from .slateproof import slate_contact_pdf
 from .model import Box, StudioError, choice, inclusive_span, label, whole
@@ -85,20 +87,102 @@ def _frame_duration(fps, count):
     return [max(20,10*round(value/10)) for value in parts]
 
 
+_TIMING_KEYS = (
+    "timing", "hold_plan", "plan", "durations", "durations_ms", "durations_cs",
+    "frame_durations", "frame_durations_ms", "cs_durations", "holds_timing",
+    "inspect_frames", "marked_frames", "mark_frames", "check_frames",
+    "inspection_frames", "protect_frames", "review_frames", "stop_frames",
+    "hold_frames", "frame_holds", "step_frames", "freeze_frames", "keep_frames",
+    "preserve_frames", "stops", "marks",
+    "locked_frames", "locks", "pinned_frames", "fixed_frames", "fixed_durations",
+    "beats", "beat_points", "cues", "total_seconds", "total_cs", "total_ms",
+    "total_duration_seconds", "minimum_seconds", "minimum_cs", "min_hold_seconds",
+    "inspect_seconds", "inspection_hold_seconds", "use_hold_plan", "timed",
+    "keep_duplicates", "preserve_duplicates", "retain_duplicates", "no_merge",
+    "all_frames", "separate_identical", "frame_by_frame",
+)
+
+
+def _has_timing_request(raw):
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("timing") or raw.get("hold_plan") or raw.get("plan"):
+        return True
+    return any(raw.get(key) not in (None, "", [], {}) for key in _TIMING_KEYS)
+
+
+def _plan_payload(raw):
+    """A selected planner result may be nested under plan/hold_plan/timing."""
+    for key in ("hold_plan", "plan"):
+        payload = raw.get(key)
+        if isinstance(payload, dict):
+            return payload
+    return None
+
+
+def _timed_durations(context, raw, frames, default_ms):
+    """Resolve the centisecond schedule for a timing-aware GIF export."""
+    payload = _plan_payload(raw)
+    merged = dict(raw)
+    if payload is not None:
+        # A planner result carries selected durations_ms / gif report.
+        if payload.get("durations_ms") is not None and merged.get("durations_ms") is None \
+                and merged.get("durations") is None:
+            merged["durations_ms"] = payload["durations_ms"]
+        gif = payload.get("gif") if isinstance(payload.get("gif"), dict) else None
+        if gif and gif.get("durations_cs") and merged.get("durations_cs") is None \
+                and merged.get("durations_ms") is None and merged.get("durations") is None:
+            merged["durations_cs"] = gif["durations_cs"]
+        for key in ("beats", "total_seconds", "total_ms", "total_cs",
+                    "total_tolerance_seconds", "total_tolerance_cs",
+                    "beat_tolerance_seconds", "beat_tolerance_cs",
+                    "minimum_seconds", "minimum_cs", "locked_frames",
+                    "inspect_frames", "inspect_seconds"):
+            if payload.get(key) is not None and merged.get(key) is None:
+                merged[key] = payload[key]
+        # Planner responses nest the request under "request" sometimes.
+        if isinstance(payload.get("request"), dict):
+            for key, value in payload["request"].items():
+                merged.setdefault(key, value)
+    if isinstance(raw.get("timing"), dict):
+        for key, value in raw["timing"].items():
+            merged.setdefault(key, value)
+
+    # use_hold_plan with a selected plan stored server-side is not needed:
+    # the client echoes the durations.  Default to fps durations otherwise.
+    report = schedule_from_raw(
+        merged, frames, fps=context.scene.fps, default_durations_ms=list(default_ms))
+    if not report.get("feasible"):
+        blocked = report.get("blocked") or {}
+        raise StudioError(blocked.get("message") or "The GIF timing constraints cannot be satisfied.")
+    return report
+
+
 def motion_gif(context, raw):
     start,stop,area = _render_span(context,raw,max_frames=48,max_units=17_000_000)
     maximum = whole(raw.get("width"),"animation preview width",96,900,640)
     loop = whole(raw.get("loop"),"repeat count",0,20,0)
+    frame_numbers = list(range(start, stop+1))
     thumbnails = []
-    for frame in range(start,stop+1):
+    for frame in frame_numbers:
         image = context.contact_preview(frame, maximum, maximum, area)
         thumbnails.append(image.quantize(colors=224,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.FLOYDSTEINBERG))
-    stream = BytesIO()
-    cursor = thumbnails[0]
-    cursor.save(stream,"GIF",save_all=True,append_images=thumbnails[1:],
-                duration=_frame_duration(context.scene.fps,len(thumbnails)),loop=loop,disposal=2)
+
+    default_ms = _frame_duration(context.scene.fps, len(thumbnails))
     name=f"{usable_name(context.scene.name)}-{start:04}-{stop:04}.gif"
-    return stream.getvalue(),"image/gif",name
+
+    if not _has_timing_request(raw):
+        # Original frame-rate behaviour, including Pillow's merge of fully
+        # identical consecutive frames, stays untouched.
+        stream = BytesIO()
+        cursor = thumbnails[0]
+        cursor.save(stream,"GIF",save_all=True,append_images=thumbnails[1:],
+                    duration=default_ms,loop=loop,disposal=2)
+        return stream.getvalue(),"image/gif",name
+
+    report = _timed_durations(context, raw, frame_numbers, default_ms)
+    data = write_gif(thumbnails, report["durations_cs"], loop=loop, disposal=2)
+    return data,"image/gif",name
 
 
 def _grouping(context, start, stop, *, only_selected):
