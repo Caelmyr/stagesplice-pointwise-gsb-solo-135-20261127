@@ -6,6 +6,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import pinwork
 from .evidence import count_mask, rational
 from .model import Box, StudioError, inclusive_span, number, point, whole
 from .pixels import pose_point, support_bounds
@@ -232,6 +233,8 @@ def _paired_motion(first, second):
 def paired_anchors(context, raw):
     layer = _layer(context,raw)
     first,last = _span(context,raw)
+    if raw.get("candidates"):
+        return pinwork.anchor_tracks(context,raw,layer,first,last)
     extent = Box.extent(10000,10000)
     a = point(raw.get("first_anchor",[2500,5000]),"first normalized anchor",extent=extent)
     b = point(raw.get("second_anchor",[7500,5000]),"second normalized anchor",extent=extent)

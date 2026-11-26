@@ -9,7 +9,7 @@ import os
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from . import archive, demo, takes
+from . import archive, demo, pinwork, takes
 from .composite import RenderContext, TileCache
 from .exports import DOWNLOADS, usable_name
 from .model import Box, Conflict, Missing, StudioError, choice, document, label, whole
@@ -225,6 +225,10 @@ def create_app(directory=None):
         derived=studio.import_asset(shot_id,name,pixel_bytes(result),
                                     origin="derived",kind=asset.kind,parent=asset.key)
         return jsonify(asset=derived.as_dict(),summary=summary),201
+
+    @app.post("/api/shots/<shot_id>/pin-fit")
+    def pin_fit(shot_id):
+        return jsonify(pinwork.pin_fit(context(shot_id),_input()))
 
     @app.get("/api/shots/<shot_id>/takes")
     def get_slates(shot_id):

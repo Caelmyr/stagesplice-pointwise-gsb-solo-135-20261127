@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .composite import RenderContext
+from .composite import RenderContext, placement_at
+from .pixels import pose_point
 from .takes import save_take
 
 
@@ -97,6 +98,40 @@ def _box(x,y,w,h):
     return {"x":x,"y":y,"width":w,"height":h}
 
 
+def _pin_candidates(shot,assets):
+    scene=shot.scene
+    layer=next((row for row in scene.layers if row.id=="bird"),None)
+    if layer is None:
+        return {}
+    available={item.key:item for item in assets}
+    ends=((0.445,0.6),(0.693,0.502))
+    middle=(0.569,0.551)
+    frames={}
+    body=None
+    for frame in range(scene.first,scene.last+1):
+        placed=placement_at(layer,frame,available)
+        if placed is None:
+            continue
+        w,h=placed.asset.width,placed.asset.height
+        def project(p):
+            x,y=pose_point(placed.pose,(w,h),(w-1)*p[0],(h-1)*p[1])
+            return [round(x,1),round(y,1)]
+        def onstage(p):
+            return 0<=p[0]<scene.width and 0<=p[1]<scene.height
+        pair=[project(ends[0]),project(ends[1])]
+        # The second pin is hidden behind the reeds on frame 9; the dot between
+        # the pins sits too close to either end to make a valid pair.
+        points=[pair[0],project(middle)] if frame==9 else pair+[project(middle)]
+        points=[p for p in points if onstage(p)]
+        if not points:
+            continue
+        frames[str(frame)]=points
+        if body is None:
+            body=pair[0]
+    return {"candidates":frames,"body_pin":body,"min_separation":45,"max_separation":90,
+            "max_step":75,"max_turn":20,"minimum_frames":12,"threshold":.4}
+
+
 def presets(shot,assets):
     if not any(item.origin=="synthetic" and item.name=="backdrop.png" for item in assets):
         return {}
@@ -134,7 +169,8 @@ def presets(shot,assets):
         "rotation":{"span":[1,18],"layer":"bird"},
         "holds":{"span":[1,18],"layer":"bird"},
         "containment":{"span":[2,12],"area":stage,"layer":"bird","margin":36},
-        "anchors":{"span":[1,18],"frame":5,"layer":"bird","first_anchor":[4450,6000],"second_anchor":[6930,5020]},
+        "anchors":{"span":[1,18],"frame":5,"layer":"bird","first_anchor":[4450,6000],
+                   "second_anchor":[6930,5020],**_pin_candidates(shot,assets)},
         "pair-match":{"frame":3,"other":8,"layer":"sky","area":stage,
                       "pairs":[{"reference":[140,110],"moving":[141,109]},
                                {"reference":[305,194],"moving":[303,193]},

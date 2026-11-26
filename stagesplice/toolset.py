@@ -76,8 +76,11 @@ CATALOG = [
             "See consecutive frames that share a pasted exposure and position."),
     declare("containment","Motion","Visible containment",motion.track_containment,
             "span area layer threshold margin","Find what is actually visible outside or close to a crop."),
-    declare("anchors","Motion","Two puppet anchors",motion.paired_anchors,"span frame area layer first_anchor second_anchor",
-            "Follow the separation and direction of two solid source locations."),
+    declare("anchors","Motion","Two puppet anchors",motion.paired_anchors,
+            "span frame area layer first_anchor second_anchor candidates body_pin min_separation "
+            "max_separation max_step max_turn minimum_frames threshold",
+            "Follow two solid source locations. With candidates: click possible pins per shown frame, "
+            "Shift+click the body-side pin, then compare adoptable tracks."),
     declare("pair-match","Registration","Manual camera fit",registration.pair_registration,
             "frame other area layer pairs mode threshold tolerance trim","Fit camera shift, rigid or scaled alignment to paired marks."),
     declare("camera-nudge","Registration","Texture camera match",registration.camera_nudge,

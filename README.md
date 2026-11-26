@@ -26,6 +26,10 @@ The default outside Docker is the ignored `.local` directory.
 1. Open the sample or create a new shot. Import PNG, JPEG, WebP or a single-page TIFF.
 2. Add a backdrop, performer or prop layer. Choose a frame and a source image, then set the placement.
    An explicit image-free key clears a layer. Between keys you can hold or interpolate the same source.
+   With an adopted anchor track, **Pin fit to body** places a same-scale replacement source at original
+   size and without mirroring: point its body-side pin hole, drag the short slot for the second pin, and
+   the fit fastens both to the adopted pins of the current frame. Frames without adopted evidence and
+   slots that cannot reach keep their old placement.
 3. In **Capture slates**, give original captures their camera frame numbers and mark the ones checked on set.
    **Take join preview** compares two originals over the same witness region.
 4. In **Inspect**, choose a reading. Stage and source pixel coordinates keep their own units.
@@ -38,6 +42,10 @@ The default outside Docker is the ignored `.local` directory.
 
 - **Stage evidence** shows alpha, source coordinates, actual foreground contribution, opaque gaps and overlaps.
 - **Motion** compares pivots, placement jumps, held exposures, performer bounds and anchor distances.
+  **Two puppet anchors** also tracks a clicked pin pair: mark candidates on the frames where they are
+  actually visible, confirm the body-side pin on the first frame, and the search keeps pairs inside your
+  separation, move and turn limits, crossing at most one empty frame at a time. Compare the track that
+  reaches the most frames with the one that turns the least and adopt one for Pin fit to body.
 - **Cutout** measures alpha islands, edge width and line crossings, maps texture and keeps edits as independent working copies.
 - **Registration** supports a manual pair fit and a bounded single-frame translation search. The border reading distinguishes shared and single-source evidence.
 - **Lighting and focus** use sufficient opacity to read tone, contrast, color, shadow clipping and texture.

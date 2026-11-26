@@ -7,8 +7,9 @@ const node = (tag, value="", className="") => {
   if (className) el.className = className;
   return el;
 };
-const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], frame:null,
+const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], markers:[], frame:null,
   layer:null, asset:null, tab:"stage", tool:"slate-join", imagePreview:null, pointer:null,
+  pinMode:null, pinHole:null, pinSlot:null, pinAsset:null,
   playing:null, dialogAction:null, notice:null};
 
 function notify(message, error=false) {
@@ -74,6 +75,7 @@ function stopPlay() {
 }
 function setTab(name) {
   state.tab=name;
+  if (name!=="stage") state.pinMode=null;
   document.querySelectorAll("[data-tab]").forEach(control => {
     control.toggleAttribute("aria-current",control.dataset.tab===name);
     if (control.dataset.tab===name) control.setAttribute("aria-current","page");
@@ -88,6 +90,9 @@ async function refreshShots() {
 }
 async function refreshTakes() {
   state.takes=state.shot ? (await json(endpoint("/takes"))).takes : [];
+}
+async function refreshMarkers() {
+  state.markers=state.shot ? (await json(endpoint("/markers"))).markers : [];
 }
 function renderShots() {
   const view=$("shots"); view.replaceChildren();
@@ -174,6 +179,36 @@ function renderPlacement() {
   $("placement-message").textContent=!layer?"Choose a layer and an imported image.":layer.locked?
     `${layer.name} is locked.`:cue?.frame===state.frame?`${layer.name} · key at frame ${state.frame}`:
     cue?`${layer.name} · continues from frame ${cue.frame}`:`${layer.name} · no image at frame ${state.frame}`;
+  renderPinfit();
+}
+function renderPinfit() {
+  const layer=currentLayer();
+  if(state.pinAsset && $("placement-asset").value!==state.pinAsset) {
+    state.pinHole=null;state.pinSlot=null;state.pinAsset=null;
+  }
+  const track=layer?state.markers.find(m=>m.name===`Pins • ${layer.id}`)?.values:null;
+  const entry=track?.frames?.[state.frame];
+  $("pinfit-track").textContent=!layer?"Choose a layer to fit pins.":
+    !track?"No adopted anchor track for this layer — compare tracks in Two puppet anchors.":
+    entry?`Adopted pins at frame ${state.frame}: body (${entry.a.join(", ")}) · other (${entry.b.join(", ")})`:
+    `No adopted pins at frame ${state.frame} — the old placement stays.`;
+  const hole=state.pinHole?`hole (${state.pinHole.join(", ")})`:"no pin hole";
+  const slot=state.pinSlot?`slot (${state.pinSlot[0].join(", ")} → ${state.pinSlot[1].join(", ")})`:"no slot";
+  $("pinfit-marks").textContent=`New source marks: ${hole} · ${slot}`;
+  const disabled=!layer||layer.locked;
+  for (const id of ["pin-hole-arm","pin-slot-arm","pin-fit-run"]) $(id).disabled=disabled;
+  $("pin-hole-arm").classList.toggle("armed",state.pinMode==="hole");
+  $("pin-slot-arm").classList.toggle("armed",state.pinMode==="slot");
+}
+function armPin(mode) {
+  const assetId=$("placement-asset").value;
+  if (!assetId) {notify("Choose a source image in the placement form first.",true);return;}
+  if (state.pinMode===mode) {state.pinMode=null;renderPinfit();return;}
+  state.asset=assetId;state.pinAsset=assetId;
+  $("viewport-mode").value="source";clearPreview();refreshImage();
+  state.pinMode=mode;renderPinfit();
+  notify(mode==="hole"?"Click the body-side pin hole on the new source.":
+    "Drag the short slot for the second pin on the new source.");
 }
 function renderTakes() {
   const area=$("takes"); area.replaceChildren();
@@ -221,13 +256,14 @@ function absorb(result,initial=false) {
 async function open(id) {
   stopPlay();
   absorb(await json(`/api/shots/${id}`),true);
+  await refreshMarkers(); renderPinfit();
   await refreshTakes(); renderTakes();
 }
 async function startDemo() {
   $("demo").disabled=true; $("start-demo").disabled=true;
   try {
     absorb(await json("/api/demo",{method:"POST"}),true);
-    await refreshShots(); await refreshTakes();
+    await refreshShots(); await refreshMarkers(); await refreshTakes();
     renderTakes(); moveFrame(8); setTab("stage"); notify("Sample shot opened.");
   } finally {
     $("demo").disabled=false; $("start-demo").disabled=false;
@@ -247,6 +283,7 @@ function selectLayer(id) {
 }
 function moveFrame(frame) {
   if (!state.shot) return;
+  state.pinMode=null;
   state.frame=Math.max(state.shot.scene.first,Math.min(state.shot.scene.last,frame));
   clearPreview();renderTimeline(true);renderPlacement();
   if (state.tab==="inspect" && $("tool-frame")) $("tool-frame").value=state.frame;
@@ -434,6 +471,9 @@ const captions={frame:"Stage frame",other:"Other stage frame",asset:"Source imag
   second_take:"Moving slate",a:"Reference original frame",b:"Moving original frame",threshold:"Alpha floor",
   layer:"Layer",other_layer:"Other layer",back:"Back layer",front:"Front layer",pair:"Paired points",
   first_anchor:"First source fractions × 9999",second_anchor:"Second source fractions × 9999",
+  body_pin:"Body-side pin (first frame)",candidates:"Candidate pins per frame",
+  min_separation:"Min pin separation",max_separation:"Max pin separation",
+  max_step:"Max move per frame",max_turn:"Max turn ° per frame",minimum_frames:"Minimum visible frames",
   measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm"};
 const choicesByTool={
   mode:{ "pair-match":[["shift","Translation"],["rigid","Rigid"],["similarity","Similarity"]],
@@ -451,8 +491,8 @@ const choicesByTool={
 };
 const switchFields=new Set(["include_props","trim","protect_edge","mirror","smooth","landscape"]);
 const coloredFields=new Map([["background","#47a055"],["backing","#f2ebd8"],["dark","#242928"],["light","#ebecdd"],["ink","#34332c"],["paper_tone","#e9dcbb"]]);
-const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end"]);
-const jsonFields=new Set(["spots","pairs","circles"]);
+const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end","body_pin"]);
+const jsonFields=new Set(["spots","pairs","circles","candidates"]);
 const proofDownloads={"print-layout":"print-proof","slate-gallery":"slate-proof"};
 const titleFor=key=>captions[key]||key.replaceAll("_"," ").replace(/^./, a=>a.toUpperCase());
 function toolByKey(){return state.tools.find(item=>item.key===state.tool);}
@@ -495,7 +535,8 @@ function renderToolFields(vals={}) {
     if (jsonFields.has(field)) {
       const wrap=node("label",titleFor(field));
       const box=node("textarea");box.id=`tool-${field}`;box.value=value?JSON.stringify(value):"";
-      box.placeholder=field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]':'[{"reference":[120,80],"moving":[119,80]}]';
+      box.placeholder=field==="candidates"?'{"5": [[320, 210], [348, 206]], "6": [[325, 208]]}':
+        field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]':'[{"reference":[120,80],"moving":[119,80]}]';
       wrap.append(box);root.append(wrap);continue;
     }
     const select=listOptions(field)||choicesByTool[field]?.[tool.key];
@@ -557,7 +598,18 @@ function showResult(result, title) {
     const metric=node("div","","metric");metric.append(node("span",titleFor(name)),node("strong",formatValue(value)));
     metrics.append(metric);
   }
-  root.append(metrics); 
+  root.append(metrics);
+  if (result.adoptions?.length) {
+    const list=node("div","","adopt-list");
+    for (const adopt of result.adoptions) {
+      list.append(button(`Adopt: ${adopt.label}`,async () => {
+        await json(endpoint("/markers"),{method:"POST",data:{name:adopt.name,values:adopt.values}});
+        await refreshMarkers();renderPinfit();
+        notify("Anchor track adopted — Frame placement can fasten to it.");
+      }));
+    }
+    root.append(list);
+  }
   if (result.rows.length) {
     const wrap=node("div","","inspector-table"), table=node("table"), tr=node("tr");
     const header=node("thead"), body=node("tbody");
@@ -595,6 +647,11 @@ function showDrag(a,b) {
   overlay.style.height=`${100*Math.abs(a.fy-b.fy)}%`;
 }
 
+function markPoint(p) {
+  const marker=$("witness-point");
+  marker.style.left=`${100*p.fx}%`;marker.style.top=`${100*p.fy}%`;marker.classList.remove("hidden");
+}
+
 document.querySelectorAll("[data-tab]").forEach(control => control.addEventListener("click",()=>setTab(control.dataset.tab)));
 for (const id of ["demo","start-demo"]) $(id).addEventListener("click",run(startDemo));
 $("new-shot").addEventListener("click",()=>sceneDialog());
@@ -625,6 +682,18 @@ $("delete-key").addEventListener("click",run(async ()=>{
   const draft=structuredClone(state.shot.scene);
   const layer=draft.layers.find(item=>item.id===state.layer);layer.keys=layer.keys.filter(key=>key.frame!==state.frame);
   await saveScene(draft,"Placement key removed.");
+}));
+$("pin-hole-arm").addEventListener("click",()=>armPin("hole"));
+$("pin-slot-arm").addEventListener("click",()=>armPin("slot"));
+$("pin-fit-run").addEventListener("click",run(async ()=>{
+  const assetId=$("placement-asset").value;
+  if (!assetId||!state.pinHole||!state.pinSlot) {notify("Point the pin hole and draw the slot first.",true);return;}
+  const reply=await json(endpoint("/pin-fit"),{method:"POST",data:{layer:state.layer,frame:state.frame,
+    asset:assetId,pin_hole:state.pinHole,slot:state.pinSlot}});
+  if (reply.status!=="fitted") {notify(reply.reason||"The pins cannot fasten here — old placement kept.",true);return;}
+  $("pose-x").value=reply.pose.x;$("pose-y").value=reply.pose.y;$("pose-angle").value=reply.pose.angle;
+  $("pose-scale").value=1;$("pose-flip").checked=false;
+  notify(`Pins fasten with ${reply.chosen.turn}° turn — save the placement to keep it.`);
 }));
 $("viewport-mode").addEventListener("change",()=>{clearPreview();refreshImage();});
 $("clear-preview").addEventListener("click",()=>{clearPreview();refreshImage();});
@@ -676,26 +745,47 @@ $("download-form").addEventListener("submit",run(async event=>{
   await captureDownload(kind,data);
 }));
 $("image-plane").addEventListener("pointerdown",event=>{
-  if(state.tab!=="inspect")return;
+  if(state.tab!=="inspect" && !(state.tab==="stage" && state.pinMode))return;
   const start=cropPoint(event);if(!start)return;
   state.pointer=start;$("image-plane").setPointerCapture(event.pointerId);
 });
 $("image-plane").addEventListener("pointermove",event=>{
   if(!state.pointer)return;
-  const current=cropPoint(event);if(current&&toolByKey()?.fields.includes("area"))showDrag(state.pointer,current);
+  const current=cropPoint(event);if(!current)return;
+  if(state.tab==="inspect" && toolByKey()?.fields.includes("area"))showDrag(state.pointer,current);
+  if(state.tab==="stage" && state.pinMode==="slot")showDrag(state.pointer,current);
 });
 $("image-plane").addEventListener("pointerup",event=>{
   const first=state.pointer;state.pointer=null;if(!first)return;
   const last=cropPoint(event);if(!last)return;
+  if(state.tab==="stage"){
+    const mode=state.pinMode;state.pinMode=null;
+    if(mode==="hole"){state.pinHole=[last.x,last.y];markPoint(last);}
+    else if(mode==="slot" && (Math.abs(last.x-first.x)>2 || Math.abs(last.y-first.y)>2)){
+      state.pinSlot=[[first.x,first.y],[last.x,last.y]];showDrag(first,last);
+    }
+    renderPinfit();return;
+  }
   const tool=toolByKey();
   if(tool?.fields.includes("area") && (Math.abs(last.x-first.x)>3 || Math.abs(last.y-first.y)>3)) {
     putSelection("area",[Math.min(first.x,last.x),Math.min(first.y,last.y),Math.abs(first.x-last.x)+1,Math.abs(first.y-last.y)+1]);
     showDrag(first,last);return;
   }
+  if(tool?.fields.includes("candidates")){
+    if($("viewport-mode").value==="source"){notify("View the composite or the layer to click frame candidates.",true);return;}
+    if(event.shiftKey && tool.fields.includes("body_pin"))putSelection("body_pin",[last.x,last.y]);
+    else{
+      const box=$("tool-candidates");let data={};
+      try{data=box.value?JSON.parse(box.value):{};}catch{data={};}
+      const key=String(state.frame);
+      (data[key]=data[key]||[]).push([last.x,last.y]);
+      box.value=JSON.stringify(data);
+    }
+    markPoint(last);return;
+  }
   const target=tool?.fields.includes("point")?"point":tool?.fields.includes("sample")?"sample":null;
   if (!target) return;
-  putSelection(target,[last.x,last.y]);const marker=$("witness-point");
-  marker.style.left=`${100*last.fx}%`;marker.style.top=`${100*last.fy}%`;marker.classList.remove("hidden");
+  putSelection(target,[last.x,last.y]);markPoint(last);
 });
 $("image-plane").addEventListener("pointercancel",()=>{state.pointer=null;});
 run(async () => {
