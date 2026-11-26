@@ -9,7 +9,7 @@ import os
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from . import archive, demo, takes
+from . import archive, demo, joinplan, takes
 from .composite import RenderContext, TileCache
 from .exports import DOWNLOADS, usable_name
 from .model import Box, Conflict, Missing, StudioError, choice, document, label, whole
@@ -239,21 +239,31 @@ def create_app(directory=None):
         studio.remove_marker(shot_id,takes.PREFIX+name)
         return "",204
 
+    @app.get("/api/shots/<shot_id>/plans")
+    def get_plans(shot_id):
+        return jsonify(plans=joinplan.saved_plan_markers(context(shot_id)))
+
+    @app.delete("/api/shots/<shot_id>/plans/<name>")
+    def discard_plan(shot_id,name):
+        studio.remove_marker(shot_id,joinplan.PLAN_PREFIX+name)
+        return "",204
+
     @app.get("/api/shots/<shot_id>/markers")
     def marker_list(shot_id):
         values=studio.saved_markers(shot_id)
-        return jsonify(markers=[value for value in values if not value["name"].startswith(takes.PREFIX)])
+        hidden=(takes.PREFIX,joinplan.PLAN_PREFIX)
+        return jsonify(markers=[value for value in values if not value["name"].startswith(hidden)])
 
     @app.post("/api/shots/<shot_id>/markers")
     def marker_save(shot_id):
         raw=_input()
-        if str(raw.get("name","")).startswith(takes.PREFIX):
-            raise StudioError("Use the capture slate to save a take")
+        if str(raw.get("name","")).startswith((takes.PREFIX,joinplan.PLAN_PREFIX)):
+            raise StudioError("Use the capture slate or join plan tools to save these")
         return jsonify(marker=studio.save_marker(shot_id,raw.get("name"),raw.get("values"))),201
 
     @app.delete("/api/shots/<shot_id>/markers/<name>")
     def marker_forget(shot_id,name):
-        if name.startswith(takes.PREFIX):
+        if name.startswith((takes.PREFIX,joinplan.PLAN_PREFIX)):
             raise Missing("Marker not found")
         studio.remove_marker(shot_id,name)
         return "",204

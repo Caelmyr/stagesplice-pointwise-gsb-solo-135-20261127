@@ -8,7 +8,8 @@ from io import StringIO
 import numpy as np
 
 from .composite import placement_at
-from .model import Box, RetakeNote, StudioError, choice, document, inclusive_span, number, switch
+from .joinplan import plan_entries, session_schedule
+from .model import Box, RetakeNote, StudioError, choice, document, inclusive_span, label, number, switch, whole
 from .pixels import projected_extent
 
 
@@ -150,13 +151,43 @@ def retake_board(context, raw):
         visible = [row for row in all_rows if row.action == selector]
     counts = Counter(row.action for row in all_rows)
     grouped = group_work(visible, scene.fps)
+    summary = {
+        "start": start, "end": end,
+        "ready": counts["ready"], "review": counts["review"], "shoot": counts["shoot"],
+        "visible_groups": len(grouped),
+        "covered_required_layers": [layer.name for layer in layers],
+    }
+    plan_name = label(raw.get("plan"), "join plan", 48)
+    if plan_name:
+        plan = plan_entries(context, plan_name)
+        summary["plan"] = plan["name"]
+        gaps = 0
+        for gap_start, gap_end in plan["retake"]:
+            gap_start, gap_end = max(gap_start, start), min(gap_end, end)
+            if gap_start > gap_end:
+                continue
+            grouped.append({
+                "start": gap_start, "end": gap_end, "frames": gap_end - gap_start + 1,
+                "seconds": round((gap_end - gap_start + 1) / scene.fps, 5),
+                "action": "film gap",
+                "reasons": [f"No original selected in join plan {plan['name']}"],
+                "required_layers": [[], [], []],
+            })
+            gaps += 1
+        summary["plan_film_gaps"] = gaps
+        if raw.get("session") is not None:
+            session_first, session_last = inclusive_span(raw.get("session"), *plan["span"],
+                                                         name="today's capture span")
+            setup = label(raw.get("setup"), "camera setup", 80)
+            if not setup:
+                raise StudioError("Enter the camera setup used for today's capture")
+            margin = whole(raw.get("margin"), "join margin frames", 0, 24, 2)
+            session_rows, session_summary = session_schedule(plan, session_first, session_last,
+                                                             setup, margin, scene)
+            grouped.extend(session_rows)
+            summary.update(session_summary)
     return {
-        "summary": {
-            "start": start, "end": end,
-            "ready": counts["ready"], "review": counts["review"], "shoot": counts["shoot"],
-            "visible_groups": len(grouped),
-            "covered_required_layers": [layer.name for layer in layers],
-        },
+        "summary": summary,
         "rows": grouped,
         "frames": [row.as_dict() for row in visible],
         "columns": ["start", "end", "frames", "action", "reasons", "seconds"],

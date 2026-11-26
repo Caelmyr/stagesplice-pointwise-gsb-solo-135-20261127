@@ -28,9 +28,17 @@ The default outside Docker is the ignored `.local` directory.
    An explicit image-free key clears a layer. Between keys you can hold or interpolate the same source.
 3. In **Capture slates**, give original captures their camera frame numbers and mark the ones checked on set.
    **Take join preview** compares two originals over the same witness region.
+   **Take join plan** fills a film span with short segments of verified originals: each segment keeps at
+   least two consecutive original frame numbers, neighbouring segments must share enough photographed
+   area with a small picture jump, no original is used twice and a take's numbers never run backwards.
+   The tool weighs a plan that keeps the most originals against one that needs the fewest retake
+   sessions, and the chosen plan can be saved for the board.
 4. In **Inspect**, choose a reading. Stage and source pixel coordinates keep their own units.
    Drag a witness rectangle on the matching preview or fill coordinates directly.
-5. Use **Retake notes** and **Retake board** to arrange a fresh check on set.
+5. Use **Retake notes** and **Retake board** to arrange a fresh check on set. With a saved join plan the
+   board also lists the plan's film gaps, and a chosen capture span and camera setup get a join margin
+   before and after rolling: only plan-selected originals adjacent in the same take at that setup count,
+   and any shortfall is scheduled as extra retake frames listed apart from the film gaps.
 6. Export a single PNG, a PNG sequence, a motion preview, a contact sheet, crew timing or an original-source bundle.
    The source bundle can reopen as a new shot. Tick the option to include unplaced source images if you want their capture slates in the copy.
 

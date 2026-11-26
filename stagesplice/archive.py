@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 import re
 from zipfile import BadZipFile, ZipFile
 
-from .model import Scene, StudioError, document, label, list_value, token, whole
+from .model import Scene, StudioError, choice, document, label, list_value, token, whole
 from .pixels import MAX_UPLOAD, open_source, pixel_bytes
 from .takes import _shoot_stamp
 from .store import CLIP_KINDS, MAX_SOURCES, ORIGIN_KINDS, Shot, asset_name, compact, identifier, stamp
@@ -74,6 +74,7 @@ class ValidatedBundle:
     items: tuple[Candidate, ...]
     originals: dict[str, bytes]
     notes: tuple[dict,...]
+    plans: tuple[dict,...] = ()
 
 
 def _manifest(archive, paths):
@@ -164,6 +165,46 @@ def _safe_slates(raw, entries):
     return tuple(result)
 
 
+def _safe_plans(raw):
+    plans = list_value(raw or [],"bundled plans",12)
+    names = set()
+    result = []
+    for plan in plans:
+        plan = document(plan,"bundled plan")
+        name = label(plan.get("name"),"bundled plan name",48)
+        if not name or name in names:
+            raise StudioError("Each join plan must carry a distinct name")
+        names.add(name)
+        keep = choice(plan.get("keep"),"bundled plan style",("keep","compact"),"keep")
+        span = list_value(plan.get("span"),"bundled plan span",2,2)
+        first = whole(span[0],"plan span start",1,100_000)
+        last = whole(span[1],"plan span end",first,100_000)
+        sections = []
+        for row in list_value(plan.get("sections",[]),"plan sections",64):
+            row = document(row,"plan section")
+            take = label(row.get("take"),"plan section take",48)
+            if not take:
+                raise StudioError("A plan section needs its take name")
+            low = whole(row.get("first"),"plan first original",1,100_000)
+            high = whole(row.get("last"),"plan last original",low,100_000)
+            start = whole(row.get("start"),"plan section start",first,last)
+            if start + (high-low) > last:
+                raise StudioError("A plan section reaches past the plan span")
+            sections.append({"take":take,"setup":label(row.get("setup"),"plan section setup",80,"Unmarked camera"),
+                             "first":low,"last":high,"start":start})
+        retake = []
+        for row in list_value(plan.get("retake",[]),"plan retake runs",240):
+            pair = list_value(row,"plan retake run",2,2)
+            start = whole(pair[0],"retake run start",first,last)
+            retake.append([start,whole(pair[1],"retake run end",start,last)])
+        result.append({"name":name,"keep":keep,"span":[first,last],"sections":sections,
+                       "retake":retake,
+                       "covered":whole(plan.get("covered",0),"plan covered",0,100_000),
+                       "sessions":whole(plan.get("sessions",0),"plan sessions",0,100_000),
+                       "witness":document(plan.get("witness") or {},"plan witness")})
+    return tuple(result)
+
+
 def read_archive(raw):
     if not raw or len(raw)>MAX_ARCHIVE_BYTES:
         raise StudioError("Choose a source bundle under 145 MiB")
@@ -179,6 +220,7 @@ def read_archive(raw):
             scene=Scene.parse(index.get("scene"))
             entries=_order([Candidate.parse(row) for row in list_value(index.get("sources"),"bundle sources",MAX_SOURCES)])
             slates=_safe_slates(index.get("takes"),entries)
+            plans=_safe_plans(index.get("plans"))
             entry_paths={item.path for item in entries}
             if len(entry_paths)!=len(entries) or set(paths)-{"stagesplice.json"}!=entry_paths:
                 raise StudioError("The files in the archive do not match the source index")
@@ -187,7 +229,7 @@ def read_archive(raw):
             if not scene.asset_ids().issubset({item.id for item in entries}):
                 raise StudioError("A stage layer uses an unlisted source")
             payload={item.id:_read_source(archive,paths[item.path],item) for item in entries}
-            return ValidatedBundle(scene,tuple(entries),payload,slates)
+            return ValidatedBundle(scene,tuple(entries),payload,slates,plans)
     except StudioError:
         raise
     except (BadZipFile,RuntimeError,OSError,TypeError,KeyError,NotImplementedError) as error:
@@ -240,6 +282,9 @@ def import_archive(studio, payload, requested_name=None):
             frames=[{**entry,"asset":source_ids[entry["asset"]]} for entry in slate["frames"]]
             conn.execute("INSERT INTO markers VALUES (?, ?, ?, ?)",
                          (shot_id,"Take • "+slate["name"],compact({**slate,"frames":frames}),clock))
+        for plan in archive.plans:
+            conn.execute("INSERT INTO markers VALUES (?, ?, ?, ?)",
+                         (shot_id,"Plan • "+plan["name"],compact(plan),clock))
     return Shot(shot_id,1,clock,clock,scene)
 
 

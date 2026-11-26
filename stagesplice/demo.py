@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .composite import RenderContext
+from .joinplan import take_join_plan
 from .takes import save_take
 
 
@@ -21,6 +22,20 @@ SEQUENCES = {
     "Dusk A":("Rail 1",30,31,32,34),
     "Dusk B":("Rail 2",54,55,56,57),
 }
+PLAN_REQUEST = {
+    "span":[4,15],
+    "segments":[
+        {"take":"Dusk A","first":30,"last":31,"start_first":4,"start_last":5},
+        {"take":"Dusk A","first":32,"last":34,"start_first":6,"start_last":8},
+        {"take":"Dusk B","first":54,"last":55,"start_first":8,"start_last":9},
+        {"take":"Dusk B","first":56,"last":57,"start_first":10,"start_last":13},
+    ],
+    "area":{"x":73,"y":84,"width":410,"height":250},
+    "threshold":.8,
+    "minimum_common":20000,
+    "jump_limit":.05,
+}
+PLAN_NAME = "Dusk fill"
 
 
 def _cue(asset, frame, x, y, angle=0, *, mode="hold", note="", evidence="original"):
@@ -90,6 +105,7 @@ def install(studio,cache):
             entries.append({"original_frame":frame,"asset":resources[f"{marker}-{frame}.png"],
                             "proof":i!=2 or marker=="dusk-b","time":when.isoformat(),"note":note})
         save_take(context,{"name":take,"setup":setup,"frames":entries})
+    take_join_plan(context,{**PLAN_REQUEST,"keep":"keep","plan_name":PLAN_NAME})
     return saved
 
 
@@ -108,7 +124,8 @@ def presets(shot,assets):
     source=_box(0,0,250,171)
     zoom=_box(73,84,410,250)
     strip=_box(278,49,194,87)
-    retake={"span":[1,18],"area":_box(0,0,760,440),"show":"all","minimum_area":10}
+    retake={"span":[1,18],"area":_box(0,0,760,440),"show":"all","minimum_area":10,
+            "plan":PLAN_NAME,"session":[13,15],"setup":"Rail 2","margin":2}
     return {
         "slate-join":{"first_take":"Dusk A","a":32,"second_take":"Dusk B","b":55,
                       "area":zoom,"threshold":.8,"change_floor":.11},
@@ -116,6 +133,7 @@ def presets(shot,assets):
         "slate-point":{"take":"Dusk B","original_frame":55,"area":zoom},
         "slate-cadence":{"take":"Dusk B"},
         "slate-links":{"take":"Dusk A"},
+        "join-plan":{**PLAN_REQUEST,"keep":"keep"},
         "archive-crop":{"take":"Dusk B","original_frame":55,"area":zoom,"clip_level":233},
         "slate-gallery":{"take":"Dusk A","first":30,"last":34,"area":zoom,"columns":3},
         "slate-witness":{"take":"Dusk A","first":30,"last":34,"area":zoom,"minimum_size":220},

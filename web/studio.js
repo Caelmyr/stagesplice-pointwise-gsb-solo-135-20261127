@@ -7,7 +7,7 @@ const node = (tag, value="", className="") => {
   if (className) el.className = className;
   return el;
 };
-const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], frame:null,
+const state = {shot:null, assets:[], shots:[], tools:[], presets:{}, takes:[], plans:[], frame:null,
   layer:null, asset:null, tab:"stage", tool:"slate-join", imagePreview:null, pointer:null,
   playing:null, dialogAction:null, notice:null};
 
@@ -79,7 +79,7 @@ function setTab(name) {
     if (control.dataset.tab===name) control.setAttribute("aria-current","page");
   });
   ["stage","take","inspect","export"].forEach(key => $(`panel-${key}`).classList.toggle("hidden",key!==name));
-  if (name === "take" && state.shot) run(async () => {await refreshTakes(); renderTakes();})();
+  if (name === "take" && state.shot) run(async () => {await refreshTakes(); await refreshPlans(); renderTakes(); renderPlans();})();
   if (name === "inspect") renderToolFields();
 }
 async function refreshShots() {
@@ -88,6 +88,9 @@ async function refreshShots() {
 }
 async function refreshTakes() {
   state.takes=state.shot ? (await json(endpoint("/takes"))).takes : [];
+}
+async function refreshPlans() {
+  state.plans=state.shot ? (await json(endpoint("/plans"))).plans : [];
 }
 function renderShots() {
   const view=$("shots"); view.replaceChildren();
@@ -188,6 +191,25 @@ function renderTakes() {
     area.append(card);
   }
 }
+function renderPlans() {
+  const area=$("plans"); area.replaceChildren();
+  if (!state.plans.length) return;
+  area.append(simple("panel-note","Saved join plans"));
+  for (const plan of state.plans) {
+    const card=node("div","","take-card");
+    card.append(node("h2",plan.name),simple("",""));
+    card.lastChild.textContent=`${plan.keep==="compact"?"Compact retakes":"Keep originals"} · span ${plan.span[0]}–${plan.span[1]} · ${plan.covered} kept · ${plan.sessions} retake run${plan.sessions===1?"":"s"}`;
+    const actions=node("div","","actions");
+    actions.append(
+      button("Retake board",()=>chooseTool("retake-board",{plan:plan.name,session:plan.span,margin:2})),
+      button("Delete",async ()=>{
+        await fetchData(endpoint(`/plans/${encodeURIComponent(plan.name)}`),{method:"DELETE"});
+        await refreshPlans(); renderPlans(); notify("Join plan deleted.");
+      }));
+    card.append(actions);
+    area.append(card);
+  }
+}
 function renderScene() {
   const scene=state.shot?.scene;
   $("shot-title").textContent=scene?.name || "Paper animation studio";
@@ -198,7 +220,7 @@ function renderScene() {
   for (const id of ["scene-settings","upload","add-layer","show-keynotes","new-take","measure","download-kind","go-first","go-prev","go-next","play"]) $(id).disabled=!scene;
   $("download-first").value=scene?.first ?? "";
   $("download-last").value=scene?.last ?? "";
-  renderShots();renderLayers();renderAssets();renderTimeline();renderPlacement();renderTakes();renderToolFields();
+  renderShots();renderLayers();renderAssets();renderTimeline();renderPlacement();renderTakes();renderPlans();renderToolFields();
   refreshImage();
 }
 function absorb(result,initial=false) {
@@ -221,14 +243,14 @@ function absorb(result,initial=false) {
 async function open(id) {
   stopPlay();
   absorb(await json(`/api/shots/${id}`),true);
-  await refreshTakes(); renderTakes();
+  await refreshTakes(); await refreshPlans(); renderTakes(); renderPlans();
 }
 async function startDemo() {
   $("demo").disabled=true; $("start-demo").disabled=true;
   try {
     absorb(await json("/api/demo",{method:"POST"}),true);
-    await refreshShots(); await refreshTakes();
-    renderTakes(); moveFrame(8); setTab("stage"); notify("Sample shot opened.");
+    await refreshShots(); await refreshTakes(); await refreshPlans();
+    renderTakes(); renderPlans(); moveFrame(8); setTab("stage"); notify("Sample shot opened.");
   } finally {
     $("demo").disabled=false; $("start-demo").disabled=false;
   }
@@ -434,7 +456,10 @@ const captions={frame:"Stage frame",other:"Other stage frame",asset:"Source imag
   second_take:"Moving slate",a:"Reference original frame",b:"Moving original frame",threshold:"Alpha floor",
   layer:"Layer",other_layer:"Other layer",back:"Back layer",front:"Front layer",pair:"Paired points",
   first_anchor:"First source fractions × 9999",second_anchor:"Second source fractions × 9999",
-  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm"};
+  measure_start:"First measurement point",measure_end:"Last measurement point",width_mm:"Print width in mm",height_mm:"Print height in mm",
+  segments:"Join segments",minimum_common:"Minimum common pixels",jump_limit:"Picture jump limit",
+  keep:"Plan to save",plan_name:"Save plan as",plan:"Join plan",session:"Today's capture span",
+  setup:"Camera setup",margin:"Join margin frames"};
 const choicesByTool={
   mode:{ "pair-match":[["shift","Translation"],["rigid","Rigid"],["similarity","Similarity"]],
     "frame-change":[["overlay","Overlay"],["difference","Difference"],["wipe","Wipe"]],
@@ -445,14 +470,16 @@ const choicesByTool={
   kernel:{reshape:[["lanczos","Lanczos"],["nearest","Nearest"]]},
   coverage:{"disk-mask":[["erase","Erase inside"],["keep","Keep inside"]]},
   evidence:{"slate-witness":[["everything","All captures"],["verified","Only verified captures"]]},
+  keep:{"join-plan":[["keep","Keep the most originals"],["compact","Fewest retake sessions"]]},
   operation:{choke:[["choke","Choke"],["soften","Soften"]]},
   display:{"light-match":[["difference","Difference"],["corrected","Gain preview"]]},
   connectivity:{"alpha-islands":[["4","4 neighbors"],["8","8 neighbors"]]},
 };
 const switchFields=new Set(["include_props","trim","protect_edge","mirror","smooth","landscape"]);
+const textFields=new Set(["plan_name"]);
 const coloredFields=new Map([["background","#47a055"],["backing","#f2ebd8"],["dark","#242928"],["light","#ebecdd"],["ink","#34332c"],["paper_tone","#e9dcbb"]]);
 const pointFields=new Set(["point","sample","start","end","pivot","first_anchor","second_anchor","measure_start","measure_end"]);
-const jsonFields=new Set(["spots","pairs","circles"]);
+const jsonFields=new Set(["spots","pairs","circles","segments"]);
 const proofDownloads={"print-layout":"print-proof","slate-gallery":"slate-proof"};
 const titleFor=key=>captions[key]||key.replaceAll("_"," ").replace(/^./, a=>a.toUpperCase());
 function toolByKey(){return state.tools.find(item=>item.key===state.tool);}
@@ -462,6 +489,8 @@ function listOptions(field) {
     return state.shot?.scene.layers.map(layer=>[layer.id,layer.name]) || [];
   }
   if (["take","first_take","second_take"].includes(field)) return state.takes.map(item=>[item.name,item.name]);
+  if (field==="plan") return state.plans.map(item=>[item.name,item.name]);
+  if (field==="setup") return [...new Set(state.takes.map(item=>item.setup))].map(setup=>[setup,setup]);
   return null;
 }
 function groupField(name, keys, values) {
@@ -487,7 +516,7 @@ function renderToolFields(vals={}) {
   const actual={...defaults,...vals};
   for (const field of tool.fields) {
     let value=actual[field];
-    const names=field==="area"||field==="other_area"?["X","Y","Width","Height"]:field==="span"?["First","Last"]:pointFields.has(field)?["X","Y"]:null;
+    const names=field==="area"||field==="other_area"?["X","Y","Width","Height"]:field==="span"||field==="session"?["First","Last"]:pointFields.has(field)?["X","Y"]:null;
     if (names) {
       const ordered=Array.isArray(value)?value:(value?[value.x,value.y,value.width,value.height]:[]);
       root.append(groupField(field,names,ordered));continue;
@@ -495,7 +524,7 @@ function renderToolFields(vals={}) {
     if (jsonFields.has(field)) {
       const wrap=node("label",titleFor(field));
       const box=node("textarea");box.id=`tool-${field}`;box.value=value?JSON.stringify(value):"";
-      box.placeholder=field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]':'[{"reference":[120,80],"moving":[119,80]}]';
+      box.placeholder=field==="spots"?"[[120, 80], [182, 96]]":field==="circles"?'[{"point":[30,45],"radius":10}]':field==="segments"?'[{"take":"Dusk A","first":30,"last":31,"start_first":4,"start_last":5}]':'[{"reference":[120,80],"moving":[119,80]}]';
       wrap.append(box);root.append(wrap);continue;
     }
     const select=listOptions(field)||choicesByTool[field]?.[tool.key];
@@ -504,7 +533,7 @@ function renderToolFields(vals={}) {
       else root.append(inputField(titleFor(field),`tool-${field}`,{choices:select,value:value??select[0][0]}));
       continue;
     }
-    const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":"number";
+    const type=switchFields.has(field)?"checkbox":coloredFields.has(field)?"color":textFields.has(field)?"text":"number";
     root.append(inputField(titleFor(field),`tool-${field}`,{type,step:"any",value:value??(coloredFields.get(field)??(["protect_edge","smooth"].includes(field)?true:""))}));
   }
 }
@@ -643,6 +672,7 @@ $("tool-form").addEventListener("submit",run(async event=>{
   event.preventDefault();const tool=toolByKey();
   const reply=await json(endpoint(`/inspect/${tool.key}`),{method:"POST",data:collectTool()});
   if(state.tool===tool.key)showResult(reply,tool.title);
+  if(tool.key==="join-plan"){await refreshPlans();renderPlans();}
 }));
 $("derive").addEventListener("click",run(async ()=>{
   const tool=toolByKey();

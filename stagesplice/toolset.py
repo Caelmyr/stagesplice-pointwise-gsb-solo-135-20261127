@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import (color, cropwork, evidence, focus, framing, matte, motion, outputcheck,
+from . import (color, cropwork, evidence, focus, framing, joinplan, matte, motion, outputcheck,
                printproof, registration, retakes, silhouette, slateproof, takes)
 from .model import StudioError, document
 
@@ -39,14 +39,18 @@ CATALOG = [
             "Read gaps and time-order changes from the original slate."),
     declare("slate-links","Take desk","Placed source links",takes.slate_stage_links,"take",
             "Which stage keys are direct uses of the captured source?"),
+    declare("join-plan","Take desk","Take join plan",joinplan.take_join_plan,
+            "span area segments threshold minimum_common jump_limit keep plan_name",
+            "Fill a film span with verified original segments and compare two retake splits."),
     declare("archive-crop","Take desk","Capture crop exposure",slateproof.archive_crop,
             "take original_frame area clip_level","Read exposure on the actual source image at this slate number.","slate"),
     declare("slate-gallery","Take desk","Capture witness gallery",slateproof.slate_contact_crop,
             "take first last area columns tile","Lay out an identical pixel window across a captured slate.","slate"),
     declare("slate-witness","Take desk","Capture witness readout",slateproof.slate_summary,
             "take first last area minimum_size evidence","Read actual available area and camera times within a source span.","slate"),
-    declare("retake-board","Take desk","Retake board",retakes.retake_board,"span area layer show minimum_area include_props",
-            "Prepare the crew's current action list from staged evidence and notes."),
+    declare("retake-board","Take desk","Retake board",retakes.retake_board,
+            "span area layer show minimum_area include_props plan session setup margin",
+            "Prepare the crew's action list from staged evidence, notes and an optional join plan."),
     declare("availability","Take desk","Layer availability",retakes.stage_availability,"span layer",
             "Separate direct keys, holds, interpolated positions and references."),
     declare("markers","Take desk","Stage key notes",retakes.frame_markers,"span layer",

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .archive import select_slates
+from .joinplan import saved_plan_markers
 from .printproof import print_download
 from .slateproof import slate_contact_pdf
 from .model import Box, StudioError, choice, inclusive_span, label, whole
@@ -237,7 +238,9 @@ def source_bundle(context, raw):
             active.add(asset.parent)
             asset=context.available.get(asset.parent)
     slates,missing=select_slates(context,active)
-    record.update(takes=slates,omitted_slate_ranges=missing)
+    plans=[{key:plan[key] for key in ("name","keep","span","sections","retake","covered","sessions","witness")}
+           for plan in saved_plan_markers(context)]
+    record.update(takes=slates,omitted_slate_ranges=missing,plans=plans)
     for key in active:
         total+=context.available[key].original_bytes
     if total>140*1024*1024:
